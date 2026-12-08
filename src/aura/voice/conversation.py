@@ -25,23 +25,31 @@ class Conversation:
         if hero:
             name=named('hero',hero[1])
             if name: self.set_fact('player_hero',name)
-        enemy=re.search(r"\b(?:fighting|against|facing|counter(?:ing)?)\s+(.+)",text,re.I)
+        if hero and name and re.fullmatch(r"(?:I am playing(?: as)?|I'm playing(?: as)?|my hero is)\s+"+re.escape(name)+r"(?: now)?[.!?]*",text,re.I):
+            return dict(success=True,text="You're playing "+name+".",recommendations=[],mode='identity_update',transcript=text,resolved_question=q)
+        enemy=re.search(r"\b(?:fighting|against|facing|counter(?:ing)?|fight|stop|what about)\s+(.+)",text,re.I)
         if enemy:
             name=named('hero',enemy[1])
+            if not name and enemy[1].split()[0].casefold().strip('?.!,')=='victa':
+                name=named('hero','Victor')
+                if name: q=text=text[:enemy.start(1)]+re.sub(r'^Victa\b',name,enemy[1],flags=re.I)
+            if not name and re.search(r'\b(?:against|counter(?:ing)?)\s+',text,re.I) and not re.match(r"(?:him|her|them|this|that|the|enemy|healing|damage|walker|guardian)\b",enemy[1],re.I):
+                self.opponent=None; self.facts.pop('opponent_heroes',None)
+                return dict(success=True,text='Which opponent do you mean?',recommendations=[],mode='clarification',transcript=text,resolved_question=q)
             if name:
                 self.opponent=name
                 if not re.search(r"\bwhat if\b",text,re.I): self.set_fact('opponent_heroes',(name,))
         budget=re.search(r"\b(?:I have|I've got|I can spend)\s+([\d,]+)\s+(?:available\s+)?souls\b",text,re.I)
         if budget: self.set_fact('available_souls',int(budget[1].replace(',','')))
-        if self.opponent and re.search(r"\b(?:his|her|their) healing\b",text,re.I):
+        if self.opponent and 'opponent_heroes' in self.facts and time.monotonic()-self.facts['opponent_heroes'].observed_at<30 and re.search(r"\b(?:his|her|their) healing\b",text,re.I):
             q=re.sub(r"\b(?:his|her|their) healing\b",self.opponent+"'s healing",q,flags=re.I)
             q+='; how to reduce enemy healing against '+self.opponent
         if self.history:
             prev=self.history[-1]
             if re.search(r"\b(?:after (?:it|that)|next item)\b",text,re.I) and prev['items']:
                 q+='; previous recommendation: '+', '.join(prev['items'])+'; ownership not confirmed; suggest a different next item conditionally'
-            elif re.match(r'^what about\b',text,re.I):
-                q+='; previous topic: '+prev['question']
+            elif re.match(r'^what about\b',text,re.I) and enemy and name:
+                q='How do I counter '+name+'?' if re.search(r'counter|buy',prev['question'],re.I) else text
         phase=re.search(r"\b(early|mid|late)[ -]?game\b",text,re.I)
         if phase:
             q+='; discuss '+phase[1].lower()+' game as requested, not confirmed current phase'

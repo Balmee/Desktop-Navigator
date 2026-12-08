@@ -30,7 +30,7 @@ def matchup_candidates(question,known,retriever,resolver):
             d=compact_evidence(e)['data']; desc=json.dumps(d.get('description',{})).casefold()
             hit=[r[0] for r in wanted if (matches(d,r[3]) if r[3] else re.search(r[2],desc))]
             if hit: ranked.append((e,hit))
-    ranked.sort(key=lambda x:(-len(x[1]),x[0].data.get('cost') or 0,x[0].name))
+    ranked.sort(key=lambda x:(x[0].data.get('cost') or 0,-len(x[1]),x[0].name))
     # Round-robin mechanics coverage, not popularity.
     chosen=[]; ids=set()
     for goal,*_ in wanted:
@@ -38,6 +38,6 @@ def matchup_candidates(question,known,retriever,resolver):
             if goal in hit and e.entity_id not in ids:
                 chosen.append((e,hit)); ids.add(e.entity_id); break
     for e,hit in ranked:
-        if len(chosen)>=6: break
+        if len(chosen)>=4: break
         if e.entity_id not in ids: chosen.append((e,hit)); ids.add(e.entity_id)
-    return chosen[:6],abilities
+    return chosen[:4],abilities
