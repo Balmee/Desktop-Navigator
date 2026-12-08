@@ -8,6 +8,8 @@ class Tests(unittest.TestCase):
         self.assertTrue(s['survival_priority'])
         with self.assertRaises(ValueError):validate_situation('Keep shooting',s)
         validate_situation('Disengage',s)
+        validate_situation('Prioritize disengaging immediately to avoid further damage.',s)
+        validate_situation('Move backward while shooting to avoid damage and reset position.',s)
     def test_stale(self):
         self.assertFalse(situation('Walker',dict(available=True,health_fraction=.1,health_age_seconds=2))['survival_priority'])
     def test_support(self):
