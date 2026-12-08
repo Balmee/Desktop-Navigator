@@ -93,6 +93,7 @@ class ContinuousPerceptionEngine:
         self,
     ) -> PerceptionObservation:
 
+        self.last_image = None
         self.frame_id += 1
 
         frame_id = self.frame_id
@@ -172,6 +173,8 @@ class ContinuousPerceptionEngine:
                     "for foreground observation."
                 ),
             )
+
+        self.last_image = image
 
         # Stage 2: Extract health information.
 

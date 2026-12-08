@@ -5,7 +5,7 @@ from aura.knowledge.context_evidence import ContextFact, ContextSnapshot, Source
 
 class Conversation:
     def __init__(self, coach, hero=None):
-        self.coach=coach; self.session=uuid.uuid4().hex; self.facts={}; self.history=deque(maxlen=6); self.opponent=None; self.phase=None
+        self.live=None; self.coach=coach; self.session=uuid.uuid4().hex; self.facts={}; self.history=deque(maxlen=6); self.opponent=None; self.phase=None
         if hero: self.set_fact('player_hero',hero)
     def set_fact(self,k,v):
         f=ContextFact(k,v,Source.USER,time.monotonic(),self.session,1,uuid.uuid4().hex)
@@ -47,7 +47,20 @@ class Conversation:
             q+='; discuss '+phase[1].lower()+' game as requested, not confirmed current phase'
             if re.search(r"\b(?:we are|we're|I am|I'm) in\b",text,re.I): self.set_fact('phase',phase[1].lower()+'_game')
         snap=ContextSnapshot(self.session,1,time.monotonic(),tuple(self.facts.values()))
-        result=self.coach.ask(q,snap)
+        if self.live:
+            snap,live,epoch=self.live.context(snap)
+            if re.search(r"\b(?:what can you see|can you see|how much health|what is my health|who am i playing)\b",text,re.I):
+                if re.search(r"who am i playing",text,re.I):
+                    answer="Your configured hero is "+str(self.facts['player_hero'].value) if 'player_hero' in self.facts else "I do not know your hero."
+                elif re.search(r"health",text,re.I):
+                    h=live.get('health_fraction'); answer=f"Your health bar is approximately {h*100:.0f} percent full." if h is not None else "I cannot currently read your health bar."
+                else:
+                    scene=live.get('unverified_visual_scene'); answer="I cannot currently see Deadlock." if not live.get('available') else "I can capture Deadlock, but I do not have a fresh visual interpretation."
+                    if scene: answer="The visual model reports a "+str(scene.get('setting','unknown'))+" scene. "+"; ".join(str(e.get('name') or e.get('type','unknown'))+" at "+str(e.get('position','unknown')) for e in scene.get('entities',[]))
+                result=dict(success=True,text=answer,recommendations=[],mode='observation_status')
+            else: result=self.coach.ask(q,snap,live=live)
+            result.update(live_context=live,live_epoch=epoch)
+        else: result=self.coach.ask(q,snap)
         return dict(result,transcript=text,resolved_question=q)
     def commit(self,result):
         if result.get('success') and result.get('text'):

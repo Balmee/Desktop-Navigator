@@ -7,14 +7,14 @@ from .mechanics_ranker import goals
 class AdvancedCoach:
     def __init__(self,router,ranker,client,model='qwen3-vl:8b-instruct'):
         self.router=router; self.ranker=ranker; self.client=client; self.model=model
-    def ask(self,question,snapshot):
+    def ask(self,question,snapshot,live=None):
         start=time.perf_counter()
         try:
-            result=self._ask(question,snapshot)
+            result=self._ask(question,snapshot,live)
         except Exception as exc:
             result={'success':False,'text':None,'error':f'{type(exc).__name__}: {exc}'}
         return dict(result,total_ms=(time.perf_counter()-start)*1000,patch_verified=False)
-    def _ask(self,q,snapshot):
+    def _ask(self,q,snapshot,live=None):
         route=self.router.route(q,snapshot); known=route['known']; intents=route['intents']; primary=intents[0]
         if route['disposition'] in ('clarify','out_of_domain'):
             return dict(success=True,text='Which Deadlock situation are you referring to?' if route['disposition']=='clarify' else 'I can help with Deadlock gameplay.',route=route,recommendations=[])
@@ -79,6 +79,9 @@ class AdvancedCoach:
         if tactical: prompt+=' Give one immediate survival or combat action. Do not assume a safe route, cooldown or enemy position.'
         if mode=='mechanical': prompt+=' Explain only the requested mechanic; distinguish upgrades from base effects.'
         payload=dict(question=q,intents=intents,known=known,missing=route['missing'],maximum_words=words,evidence=records,purchase_candidates=candidates)
+        if live is not None:
+            payload['live_observation']=live
+            prompt+=' Visual scene is provisional and may be several seconds old. Never infer safe directions, ability readiness or enemy identity from uncertain evidence. Use only player abilities for action recommendations.'
         attempts=[]
         for attempt in range(1 if tactical else 2):
             try:
