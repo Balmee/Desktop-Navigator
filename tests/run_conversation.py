@@ -1,14 +1,20 @@
-import argparse, json, queue, threading, time
+"""Responsive headset session; microphone remains active during inference/playback."""
+import argparse,json,queue,threading,time
 from pathlib import Path
 from datetime import datetime
 from run_advanced_coach import create_coach
-from aura.voice.conversation import Conversation, LatestWorker
+from aura.voice.conversation import Conversation,LatestWorker
 
 def main():
-    p=argparse.ArgumentParser(); p.add_argument('--microphone',type=int,default=1); p.add_argument('--player-hero'); p.add_argument('--text',action='store_true'); p.add_argument('--text-only',action='store_true'); a=p.parse_args()
-    coach=create_coach(); conv=Conversation(coach,a.player_hero); results=queue.Queue(); reports=[]
+    p=argparse.ArgumentParser(); p.add_argument('--microphone',type=int,default=1); p.add_argument('--player-hero'); p.add_argument('--text',action='store_true'); p.add_argument('--text-only',action='store_true'); p.add_argument('--no-warmup',action='store_true'); a=p.parse_args()
+    coach=create_coach(); warmup={}
+    if not a.no_warmup:
+        t=time.perf_counter()
+        try: coach.client.chat(model=coach.model,messages=[],keep_alive='30m'); warmup['success']=True
+        except Exception as e: warmup.update(success=False,error=str(e))
+        warmup['ms']=(time.perf_counter()-t)*1000
+    conv=Conversation(coach,a.player_hero); results=queue.Queue(); reports=[]; stop=threading.Event(); speaking=threading.Event(); listener=None; speaker=None
     worker=LatestWorker(conv,results.put)
-    listener=None; speaker=None
     if not a.text_only:
         from aura.voice.speech_synthesis import PiperSpeechSynthesizer
         speaker=PiperSpeechSynthesizer()
@@ -17,29 +23,54 @@ def main():
         from aura.voice.speech_transcription import SpeechTranscriber,SpeechTranscriptionConfig
         from aura.voice.voice_coaching import DOMAIN_PROMPT
         listener=SpeechListener(SpeechListenerConfig(device=a.microphone,silence_ms=896)); transcriber=SpeechTranscriber(SpeechTranscriptionConfig(initial_prompt=DOMAIN_PROMPT))
+    incoming=queue.Queue(maxsize=1)
+    def capture():
+        try:
+            while not stop.is_set():
+                if a.text: text=input('You: ').strip(); end=time.monotonic(); ms=0
+                else:
+                    stream=listener.listen(duration_seconds=30)
+                    try:u=next(stream,None)
+                    finally:stream.close()
+                    if u is None:continue
+                    end=time.monotonic(); t=transcriber.transcribe(u.audio,u.sample_rate)
+                    if not t.success:continue
+                    text=t.text.strip(); ms=t.processing_ms
+                if not text:continue
+                if text.lower() in ('exit','quit','stop session'):stop.set();break
+                worker.invalidate()
+                if speaker and speaking.is_set():speaker.stop()
+                while True:
+                    try:incoming.get_nowait()
+                    except queue.Empty:break
+                incoming.put_nowait((text,end,ms))
+        except Exception as e: print('Input error:',e);stop.set()
+    threading.Thread(target=capture,daemon=True).start()
+    playback=None; latest=None
     try:
-        while True:
-            if a.text: text=input('You: ').strip()
-            else:
-                print('Listening...'); stream=listener.listen(duration_seconds=30)
-                try: u=next(stream,None)
-                finally: stream.close()
-                if u is None: continue
-                t=transcriber.transcribe(u.audio,u.sample_rate)
-                if not t.success: print(t.error); continue
-                text=t.text.strip(); print('You:',text)
-            if text.lower() in ('exit','quit','stop session'):break
-            if not text:continue
-            worker.submit(text); print('Thinking...')
-            while True:
-                try:r=results.get(timeout=.2);break
-                except queue.Empty:pass
-            reports.append(r); print('AURA:',r.get('text') or r.get('error'))
-            if speaker and r.get('success') and r.get('text'):speaker.speak(r['text'])
-    except KeyboardInterrupt: pass
+        while not stop.is_set():
+            try:
+                text,end,ms=incoming.get_nowait(); latest=(end,ms); print('You:',text); worker.submit(text)
+            except queue.Empty:pass
+            try:r=results.get(timeout=.05)
+            except queue.Empty:continue
+            if not incoming.empty():continue
+            r['post_capture_to_response_ms']=(time.monotonic()-latest[0])*1000 if latest else None; r['transcription_ms']=latest[1] if latest else None
+            reports.append(r);print('AURA:',r.get('text') or r.get('error'))
+            if speaker and r.get('success') and r.get('text'):
+                if playback and playback.is_alive():speaker.stop();playback.join(timeout=.2)
+                if playback and playback.is_alive():r['speech_skipped']='previous playback still active';continue
+                def play(result):
+                    speaking.set(); start=time.monotonic()
+                    try:speaker.speak(result['text'])
+                    except Exception as e:result['speech_error']=str(e)
+                    finally:result['playback_ms']=(time.monotonic()-start)*1000;speaking.clear()
+                playback=threading.Thread(target=play,args=(r,),daemon=True);playback.start()
+    except KeyboardInterrupt:pass
     finally:
-        worker.close()
+        stop.set();worker.close()
         if listener:listener.stop()
         if speaker:speaker.stop()
-        path=Path('data/validation/conversation')/datetime.now().strftime('%Y%m%d-%H%M%S')/'report.json'; path.parent.mkdir(parents=True,exist_ok=True); path.write_text(json.dumps(reports,indent=2,default=str),encoding='utf-8'); print(path)
+        if playback:playback.join(timeout=2)
+        path=Path('data/validation/conversation')/datetime.now().strftime('%Y%m%d-%H%M%S')/'report.json';path.parent.mkdir(parents=True,exist_ok=True);path.write_text(json.dumps({'warmup':warmup,'turns':reports},indent=2,default=str),encoding='utf-8');print(path)
 if __name__=='__main__':main()

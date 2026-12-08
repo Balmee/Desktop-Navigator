@@ -5,7 +5,7 @@ from aura.knowledge.context_evidence import ContextFact, ContextSnapshot, Source
 
 class Conversation:
     def __init__(self, coach, hero=None):
-        self.coach=coach; self.session=uuid.uuid4().hex; self.facts={}; self.history=deque(maxlen=6)
+        self.coach=coach; self.session=uuid.uuid4().hex; self.facts={}; self.history=deque(maxlen=6); self.opponent=None; self.phase=None
         if hero: self.set_fact('player_hero',hero)
     def set_fact(self,k,v):
         f=ContextFact(k,v,Source.USER,time.monotonic(),self.session,1,uuid.uuid4().hex)
@@ -18,15 +18,34 @@ class Conversation:
         return text
     def ask(self,text):
         text=self.prepare(text); q=text
-        hero=re.search(r"\b(?:I am playing|I'm playing|my hero is)\s+([^.!?]+)",text,re.I)
+        resolver=self.coach.router.resolver
+        def named(kind, phrase):
+            return next((e.name for e,_ in sorted(resolver.rows[kind],key=lambda x:-len(x[0].name)) if re.match(re.escape(e.name)+r"(?!\w)",phrase,re.I)),None)
+        hero=re.search(r"\b(?:I am playing|I'm playing|my hero is)\s+(.+)",text,re.I)
         if hero:
-            r=self.coach.router.resolver.resolve(hero[1].strip(),'hero')
-            if r.entity: self.set_fact('player_hero',r.entity.name)
+            name=named('hero',hero[1])
+            if name: self.set_fact('player_hero',name)
+        enemy=re.search(r"\b(?:fighting|against|facing)\s+(.+)",text,re.I)
+        if enemy:
+            name=named('hero',enemy[1])
+            if name:
+                self.opponent=name
+                if not re.search(r"\bwhat if\b",text,re.I): self.set_fact('opponent_heroes',(name,))
         budget=re.search(r"\b(?:I have|I've got|I can spend)\s+([\d,]+)\s+(?:available\s+)?souls\b",text,re.I)
         if budget: self.set_fact('available_souls',int(budget[1].replace(',','')))
-        if self.history and re.match(r'^(?:what (?:about|if)|and\b|why\b|what should I buy after that)',text,re.I):
-            prev=self.history[-1]; q=prev['question']+'; follow-up: '+text
-            if prev['items']: q+='; previously suggested (not confirmed owned): '+', '.join(prev['items'])
+        if self.opponent and re.search(r"\b(?:his|her|their) healing\b",text,re.I):
+            q=re.sub(r"\b(?:his|her|their) healing\b",self.opponent+"'s healing",q,flags=re.I)
+            q+='; how to reduce enemy healing against '+self.opponent
+        if self.history:
+            prev=self.history[-1]
+            if re.search(r"\b(?:after (?:it|that)|next item)\b",text,re.I) and prev['items']:
+                q+='; previous recommendation: '+', '.join(prev['items'])+'; ownership not confirmed; suggest a different next item conditionally'
+            elif re.match(r'^what about\b',text,re.I):
+                q+='; previous topic: '+prev['question']
+        phase=re.search(r"\b(early|mid|late)[ -]?game\b",text,re.I)
+        if phase:
+            q+='; discuss '+phase[1].lower()+' game as requested, not confirmed current phase'
+            if re.search(r"\b(?:we are|we're|I am|I'm) in\b",text,re.I): self.set_fact('phase',phase[1].lower()+'_game')
         snap=ContextSnapshot(self.session,1,time.monotonic(),tuple(self.facts.values()))
         result=self.coach.ask(q,snap)
         return dict(result,transcript=text,resolved_question=q)
@@ -53,6 +72,9 @@ class LatestWorker:
             with self.cv:
                 if self.closed or gen!=self.generation: continue
                 self.conversation.commit(result); self.deliver(result)
+    def invalidate(self):
+        with self.cv:
+            self.generation+=1; self.pending=None
     def close(self):
         with self.cv:self.closed=True; self.pending=None; self.cv.notify_all()
         self.thread.join(timeout=2)
