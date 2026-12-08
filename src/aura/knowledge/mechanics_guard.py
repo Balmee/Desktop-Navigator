@@ -24,6 +24,11 @@ class MechanicsGuard:
         # including pronouns and mixed Guardian/Walker comparisons.
         if any(not r['allowed'] for r in rules) and re.search(r'\bparr(?:y\w*|ied|ies)\b',advice,re.I):
             raise ValueError('Walker parry constraint')
+        if not tactical:
+            player=str(known.get('player_hero','')).casefold()
+            for pattern,name,owners in self.abilities:
+                if player not in owners and re.search(r'\b(?:use|cast|activate|trigger|deploy)\s+(?:your\s+)?'+re.escape(name)+r'(?!\w)',advice,re.I):
+                    raise ValueError('Unowned ability activation: '+name)
         if tactical:
             # No named abilities in fast combat advice: readiness is unobserved.
             if re.search(r'\bsmoke bomb\b',advice,re.I):

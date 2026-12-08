@@ -21,11 +21,11 @@ class Conversation:
         resolver=self.coach.router.resolver
         def named(kind, phrase):
             return next((e.name for e,_ in sorted(resolver.rows[kind],key=lambda x:-len(x[0].name)) if re.match(re.escape(e.name)+r"(?!\w)",phrase,re.I)),None)
-        hero=re.search(r"\b(?:I am playing|I'm playing|my hero is)\s+(.+)",text,re.I)
+        hero=re.search(r"\b(?:I am playing(?: as)?|I'm playing(?: as)?|my hero is)\s+(.+)",text,re.I)
         if hero:
             name=named('hero',hero[1])
             if name: self.set_fact('player_hero',name)
-        enemy=re.search(r"\b(?:fighting|against|facing)\s+(.+)",text,re.I)
+        enemy=re.search(r"\b(?:fighting|against|facing|counter(?:ing)?)\s+(.+)",text,re.I)
         if enemy:
             name=named('hero',enemy[1])
             if name:
@@ -46,6 +46,8 @@ class Conversation:
         if phase:
             q+='; discuss '+phase[1].lower()+' game as requested, not confirmed current phase'
             if re.search(r"\b(?:we are|we're|I am|I'm) in\b",text,re.I): self.set_fact('phase',phase[1].lower()+'_game')
+        if 'player_hero' in self.facts:
+            self.set_fact('player_hero',self.facts['player_hero'].value)
         snap=ContextSnapshot(self.session,1,time.monotonic(),tuple(self.facts.values()))
         if self.live:
             snap,live,epoch=self.live.context(snap)
