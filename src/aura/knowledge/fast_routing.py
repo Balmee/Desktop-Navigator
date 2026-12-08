@@ -1,0 +1,15 @@
+"""No model calls in routing or strategy retrieval."""
+import re
+
+class FastClassifier:
+    def classify(self, question):
+        q=question.casefold()
+        rules=[('emergency_survival',r'nearly dead|low health|chasing me|getting pushed|about to die|being chased|jumping me'),('counter_build',r'anti.?heal|reduce .*heal|counter .*heal'),('build',r'\bbuy\b|\bitem\b|\bbuild\b|\bspend\b'),('disengagement',r'retreat|escape|disengage|run away'),('engagement',r'\b(?:walker|guardian)\b|just got (?:ulted|altered)|keeps shooting|no minions|haven.t got any minions|take out this thing'),('objective_contest',r'mid.?boss|contest|soul urn|patron'),('lane_recovery',r'losing .*lane|lost .*lane|recover|behind in lane'),('engagement',r'\bfight\b|\bpush\b|\battack\b|\bengage\b'),('economy',r'farm|souls|economy'),('rotation',r'rotate|rotation'),('mechanical_information',r'what does|how does|ability|explain'),('out_of_domain',r'bake a cake|capital of|weather forecast')]
+        intent=next((name for name,pattern in rules if re.search(pattern,q)), 'strategic')
+        return dict(intents=[intent],maximum_words=15 if intent in ('emergency_survival','engagement','disengagement') else 45,pathway='local_rules')
+
+class LexicalOnly:
+    def __init__(self,retriever): self.retriever=retriever
+    def search(self,query,**kwargs):
+        kwargs['semantic']=False
+        return self.retriever.search(query,**kwargs)
