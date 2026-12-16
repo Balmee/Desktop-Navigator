@@ -17,3 +17,17 @@ def validate_situation(advice,s):
         raise ValueError('Survival priority not addressed')
     if s['reported_no_troopers'] and s['objective']=='walker' and not re.search(r'\b(?:wait|retreat|disengage|back off|fall back|troopers|wave)\b',advice,re.I):
         raise ValueError('Reported lack of troopers not addressed')
+
+
+def validate_observation_claims(advice, question, state):
+    """Reject unsupported present-tense claims, even on the strategic path."""
+    if (re.search(r"\byou(?:['\u2019]re| are) (?:alone|isolated|surrounded|on your own)\b", advice, re.I)
+            and not re.search(r"\b(?:alone|isolated|surrounded|on my own)\b", question, re.I)):
+        raise ValueError('Unverified surroundings')
+    health = state['estimated_health']
+    if re.search(r'\b(?:at|with|have|has) full health\b', advice, re.I) and health != 1:
+        raise ValueError('Unverified full health')
+    if re.search(r'\b(?:health (?:is )?(?:dropping|falling|decreasing)|losing health)\b', advice, re.I):
+        threshold = -20 if re.search(r'\b(?:fast|rapidly|quickly)\b', advice, re.I) else -1
+        if not any(t.get('change_pp', 0) <= threshold for t in state['three_second_trends']):
+            raise ValueError('Unverified health trend')

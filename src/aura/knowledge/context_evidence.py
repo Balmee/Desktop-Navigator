@@ -21,6 +21,9 @@ TTL = {'health_fraction': 1., 'available_souls': 5., 'net_worth': 5.,
        'owned_items': 15., 'player_hero': 300., 'opponent_heroes': 30.,
        'phase': 30., 'objective': 5., 'visible_threats': 1.}
 
+# Dialogue can span several spoken replies. Sensor freshness is unchanged.
+USER_TTL = {**TTL, 'opponent_heroes': 90., 'owned_items': 120.}
+
 def valid(field, value):
     if field == 'health_fraction':
         return type(value) in (int,float) and math.isfinite(value) and 0 <= value <= 1
@@ -52,7 +55,7 @@ class ContextFact:
     def status(self, *, now, session_id, continuity_id):
         if type(now) not in (int,float) or not math.isfinite(now) or now < self.observed_at: return Status.UNKNOWN
         if session_id != self.session_id or continuity_id != self.continuity_id: return Status.UNKNOWN
-        if now-self.observed_at >= TTL[self.field]: return Status.STALE
+        if now-self.observed_at >= (USER_TTL if self.source == Source.USER else TTL)[self.field]: return Status.STALE
         return Status.HISTORICAL if self.historical else Status.CURRENT
 
 @dataclass(frozen=True)

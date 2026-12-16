@@ -33,6 +33,99 @@ class CoachTests(unittest.TestCase):
             ('How do I count of Indicta?', 'How do I count of Indicta?')]:
             self.assertEqual(self.conv.prepare(raw), expected)
 
+    def test_health_aliases_and_freshness(self):
+        for word,age,expected in [('help',.1,'47 percent'),('hope',.2,'47 percent'),('health',1,'cannot')]:
+            live=dict(available=True, health_fraction=.47, health_age_seconds=age)
+            self.conv.live=SimpleNamespace(context=lambda snapshot:(snapshot,live,1))
+            result=self.conv.ask(f'How much {word} do I have?')
+            self.assertIn(expected,result['text'])
+        self.assertEqual(self.conv.prepare('How much help do I have from allies?'),
+                         'How much help do I have from allies?')
+        self.coach.client.chat.assert_not_called()
+
+    def test_observation_claims(self):
+        for advice in ["You're alone with full health.", "Your health is dropping fast.", "You have full health."]:
+            self.reply(advice,references=[])
+            result=self.conv.ask('Give me advice.')
+            self.assertFalse(result['success'])
+            self.assertIn('Unverified',result['error'])
+
+    def test_victor(self):
+        self.assertEqual(self.conv.prepare('How do I counter-victal?'),'How do I counter Victor?')
+        self.assertEqual(self.conv.ask('How do I counter-vix?')['mode'],'clarification')
+
+    def test_reported_inventory(self):
+        for phrase in ["I've already bought", "I just purchased", "I've got", "I already own", "I have"]:
+            self.conv.facts.pop('owned_items',None)
+            result=self.conv.ask(phrase+' Healbane, what else did I buy?')
+            self.assertEqual(result['reported_items'],('Healbane',))
+            self.assertEqual(result['recommendations'],[])
+        self.coach.client.chat.assert_not_called()
+
+    def test_inventory_language(self):
+        for phrase in ("I've already built", "I picked up", "I have just purchased"):
+            self.conv.facts.pop('owned_items',None)
+            result=self.conv.ask(phrase+" Healbane. What items do I own?")
+            self.assertEqual(result['reported_items'],('Healbane',))
+            self.assertNotIn('Napalm',result['text'])
+        self.conv.ask("I picked up Knockdown and Toxic Bullets.")
+        self.conv.ask("I sold Healbane.")
+        self.assertEqual(self.conv.ask("What's in my inventory?")['reported_items'],
+                         ('Knockdown','Toxic Bullets'))
+        self.coach.client.chat.assert_not_called()
+
+    def test_no_inferred_ownership(self):
+        for phrase in ("Should I build Healbane?", "I built Afterburn.", "If I bought Healbane"):
+            self.assertEqual(self.conv.ask(phrase+" What items do I own?")['reported_items'],())
+
+    def test_delayed_live_sequence(self):
+        from dataclasses import replace
+        self.reply('Reduce healing.', references=['E1'], purchase='E1')
+        for delay in (35,40):
+            conv=Conversation(self.coach,'Infernus')
+            conv.commit(conv.ask("How do I count to Abrams?"))
+            conv.commit(conv.ask("I've already built Healbane. What items do I own?"))
+            for key,seconds in [('opponent_heroes',delay+16),('owned_items',delay)]:
+                fact=conv.facts[key]
+                conv.facts[key]=replace(fact,observed_at=fact.observed_at-seconds)
+            result=conv.ask('How do I reduce his healing?')
+            self.assertIn('Abrams',result['resolved_question'])
+            self.assertEqual(result['route']['known']['owned_items'],('Healbane',))
+            self.assertTrue(result['recommendations'])
+            self.assertNotIn('Healbane',[r['name'] for r in result['recommendations']])
+
+    def test_dialogue_expiry(self):
+        from dataclasses import replace
+        self.reply('Reduce healing.', references=['E1'], purchase='E1')
+        self.conv.ask('How do I counter Abrams?')
+        self.conv.ask('I already bought Healbane. What do I own?')
+        for key in ('owned_items','opponent_heroes'):
+            fact=self.conv.facts[key]
+            self.conv.facts[key]=replace(fact,observed_at=fact.observed_at-50)
+        result=self.conv.ask('How do I reduce his healing?')
+        self.assertIn('Abrams',result['resolved_question'])
+        self.assertEqual(result['route']['known']['owned_items'],('Healbane',))
+        self.assertNotIn('Healbane',[r['name'] for r in result.get('recommendations',[])])
+        for key in ('owned_items','opponent_heroes'):
+            fact=self.conv.facts[key]
+            self.conv.facts[key]=replace(fact,observed_at=fact.observed_at-80)
+        result=self.conv.ask('How do I reduce his healing?')
+        self.assertNotIn('Abrams',result['resolved_question'])
+        self.assertNotIn('owned_items',result['route']['known'])
+
+    def test_antiheal_is_not_damage_reduction(self):
+        self.reply('Counter healing through spirit damage reduction.', references=['E1'], purchase='E1')
+        result=self.conv.ask('I have 1600 souls, what should I buy against Abrams?')
+        self.assertNotIn('spirit damage reduction',result['text'].lower())
+        self.assertIn('incoming healing',result['text'].lower())
+
+    def test_airborne_ranking(self):
+        self.reply('Stun airborne enemies.', references=['E1'], purchase='E1')
+        result=self.conv.ask('How do I counter Vindicta flying?')
+        self.assertEqual(result['recommendations'][0]['name'],'Knockdown')
+        result=self.conv.ask('I have 1600 souls, how do I counter Vindicta flying?')
+        self.assertTrue(all(r['cost']<=1600 for r in result['recommendations']))
+
     def test_objective(self):
         result = self.conv.ask('What is the mid boss?')
         self.assertIn('central objective', result['text'])

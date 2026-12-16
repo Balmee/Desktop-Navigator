@@ -2,14 +2,25 @@
 import json,re,time
 from .grounded_knowledge import compact_evidence
 from .retrieval import normalise
+from .shopping import selection, equipment
+from functools import lru_cache
 from .mechanics_ranker import goals
 from .matchup import matchup_candidates
-from .tactical_context import situation, validate_situation
+from .tactical_context import situation, validate_situation, validate_observation_claims
 from .mechanics_guard import MechanicsGuard, objective_constraints
 
 class FastCoach:
     def __init__(self,router,ranker,client,model='qwen3-vl:8b-instruct'):
         self.router=router; self.ranker=ranker; self.client=client; self.model=model; self.guard=MechanicsGuard(router.resolver)
+    @lru_cache(maxsize=256)
+    def _effect(self, name):
+        for e in self.router.retriever.resolve_item(name).evidence:
+            if e.name == name:
+                data = compact_evidence(e)['data']
+                data = data.get('item', data)
+                return str((data.get('description') or {}).get('desc',''))[:140]
+        return ''
+
     def ask(self,question,snapshot,live=None):
         start=time.perf_counter()
         try:
@@ -23,6 +34,27 @@ class FastCoach:
         if route['disposition'] in ('clarify','out_of_domain'):
             return dict(success=True,text='Which Deadlock situation are you referring to?' if route['disposition']=='clarify' else 'I can help with Deadlock gameplay.',route=route,recommendations=[])
         build=primary in ('build','counter_build'); tactical=primary in ('emergency_survival','engagement','disengagement')
+        choices = None if tactical else selection(q, self.router.resolver)
+        if choices is not None:
+            if len(choices) < 2:
+                return dict(success=True, mode='clarification', route=route, recommendations=[],
+                            text='Which two to four shop items should I compare?')
+            build = True
+            route['spoken_options'] = [e.name for e in choices]
+        if build:
+            visible = equipment(live, self.router.resolver, known.get('player_hero'))
+            if visible:
+                known['visible_equipment'] = visible
+                effects = {}
+                for side in ('enemy','ally'):
+                    for names in visible.get(side,{}).values():
+                        for name in names:
+                            if len(effects)<10 and (effect:=self._effect(name)):
+                                effects[name] = effect
+                known['equipment_effects'] = effects
+                own = visible.get('self',{}).get(known.get('player_hero'),[])
+                if own:
+                    known['owned_items'] = tuple(sorted(set(known.get('owned_items',())) | set(own)))
         budget=known.get('available_souls'); situ=situation(q,live)
         constraints=objective_constraints(q,known)
         if re.search(r'\b(?:can|could) (?:i|we|you) parry\b',q,re.I) and any(not r['allowed'] for r in constraints):
@@ -62,7 +94,12 @@ class FastCoach:
         if build:
             query=q
             if re.search(r'\b(?:enemy|opponent)\b',q,re.I) and re.search(r'\bheal(?:s|ing)?\b',q,re.I): query+=' enemy healing reduction'
-            if primary=='counter_build' or (not goals(query) and (known.get('opponent_heroes') or re.search(r'\bagainst\b',q,re.I))):
+            if choices:
+                for choice in choices:
+                    for evidence in retriever.resolve_item(choice.id).evidence:
+                        if evidence.entity_id == choice.id:
+                            item(evidence)
+            elif primary=='counter_build' or known.get('visible_equipment',{}).get('enemy') or (not goals(query) and (known.get('opponent_heroes') or re.search(r'\bagainst\b',q,re.I))):
                 ranked,matchup=matchup_candidates(q,known,retriever,self.router.resolver)
                 for e,hit in ranked:
                     item(e)
@@ -114,6 +151,18 @@ class FastCoach:
                 add({'evidence_id':'strategy:'+str(r['id']),'entity_type':'strategy','name':r.get('subject','Strategy'),'data':{k:r[k] for k in ('text','conditions','source_url') if k in r},'patch_verified':False})
         refs=[r['ref'] for r in records]; words=12 if tactical else 22
         mode='build' if build else 'tactical' if tactical else 'mechanical' if primary=='mechanical_information' else 'strategic'
+        if choices and len(candidates)==1:
+            rec=next(iter(candidates.values()))
+            text=f"Of those, consider {rec['name']} ({rec['cost']} souls)."
+            if budget is None:
+                text+=' If affordable and not owned.'
+            else:
+                text+=' If not already owned.'
+            return dict(success=True, text=text, mode='constrained_selection',route=route,
+                        evidence=records,recommendations=[rec])
+        if choices and not candidates:
+            return dict(success=True, text='None of those choices is verified as affordable and unowned.',
+                        mode='selection_unavailable',route=route,recommendations=[])
         if build and not candidates:
             return dict(success=True,text='No matching purchase could be verified from the local knowledge and current constraints.',recommendations=[],route=route,warnings=warnings)
         properties={'advice':{'type':'string'}}
@@ -124,6 +173,10 @@ class FastCoach:
         if any(r.get('entity_type') == 'enemy_threat' for r in records):
             prompt+=' Recommend positioning against their threats without naming any abilities. Address the matchup directly.'
         if build: prompt+=' In at most 18 words, select one candidate. Explain its effect and why it fits without naming any item or quoting prices. Popularity is not proof of effectiveness. Opponent abilities are threats, never actions the player can perform. Prefer the candidate that addresses the requested threat.'
+        if choices:
+            prompt+=' Select only from the spoken options remaining in purchase_candidates.'
+        if known.get('visible_equipment'):
+            prompt+=' Recently visible equipment is partial. Counter enemy items and complement allies. Ally items do not belong to the player. Do not assume active effects.'
         if known.get('opponent_heroes'):
             prompt+=' Enemy threats belong to the opponent. Describe how to avoid them. Never instruct the player to activate them.'
         if tactical: prompt+=' Give one immediate survival or combat action in at most 12 words. Use generic movement, shooting or positioning; no named hero abilities or items. Do not assume a safe route, cooldown or enemy position.'
@@ -151,6 +204,7 @@ class FastCoach:
                 if tactical and re.search(r'\b(?:left|right|behind you|near spawn)\b',advice,re.I): raise ValueError('Unsupported directional advice')
                 if not isinstance(citations,list) or len(citations)>5 or any(not isinstance(x,str) or x not in refs for x in citations): raise ValueError('Invalid references')
                 if re.search(r'\bE\d+\b',advice,re.I): raise ValueError('Internal reference in advice')
+                validate_observation_claims(advice,q,situ)
                 checked_rules=self.guard.validate(advice,q,known,tactical)
                 if tactical: validate_situation(advice,situ)
                 recommendations=[]; text=advice
@@ -178,10 +232,14 @@ class FastCoach:
                     rec=candidates[purchase]; recommendations=[rec]
                     # Remove redundant leading purchase instruction, preserving generated rationale.
                     advice=re.sub(r'^(?:buy|use|consider|get)\s+'+re.escape(rec['name'])+r'\s+(?:to\s+)?', '',advice,flags=re.I)
+                    advice=re.sub(r'^(?:(?:buy|use|consider|get)\s+)?'+re.escape(rec['name'])+r'[.:!]\s*', '', advice,flags=re.I)
                     data = next(r['data'] for r in records if r['ref']==purchase)
                     desc = (data.get('description') or {}).get('desc', '')
                     # Do not infer mechanics from popularity alone or repeat a bare item name.
-                    if rec.get('counter_goals') and desc and len(desc.split()) <= 22 and (
+                    damage_reduction = r'\b(?:spirit damage reduction|reduc\w* (?:incoming )?spirit damage)\b'
+                    if re.search(damage_reduction,advice,re.I) and not re.search(damage_reduction,desc,re.I):
+                        advice = re.sub(r'\s+\.', '.', desc).split('. ')[0].rstrip('.') + '.' if desc else ''
+                    elif rec.get('counter_goals') and desc and len(desc.split()) <= 22 and (
                             re.search(r'\b(?:survive|immune|immunity|guarantee\w*)\b', advice, re.I)
                             or ('sustain' not in rec['counter_goals'] and
                                 any(a['name'].casefold() in advice.casefold() for a in matchup))):

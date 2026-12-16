@@ -9,3 +9,4 @@ data/
 .vscode/
 .idea/
 /models/whisper/
+/.venv-training/

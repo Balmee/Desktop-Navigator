@@ -21,9 +21,20 @@ def main():
     from aura.live.speech_gate import reject_reason
     from aura.voice.speech_transcription import SpeechTranscriptionConfig
     p=argparse.ArgumentParser()
+    p.add_argument('--inventory',action='store_true',help='Experimental 1080p personal inventory')
+    p.add_argument('--inventory-profile',help='Calibrated HUD and Tab layout JSON')
     p.add_argument('--no-capture', action='store_true')
     p.add_argument('--microphone',type=int,default=1); p.add_argument('--player-hero'); p.add_argument('--text',action='store_true'); p.add_argument('--text-only',action='store_true'); p.add_argument('--no-warmup',action='store_true'); p.add_argument('--hz',type=float,default=10); p.add_argument('--vision-interval',type=float,default=5); p.add_argument('--no-vision',action='store_true'); p.add_argument('--whisper-model',default=SpeechTranscriptionConfig.model_path); p.add_argument('--cpu-threads',type=int,default=4); a=p.parse_args()
     coach=create_coach(); warmup={}
+    equipment = None
+    if a.inventory or a.inventory_profile:
+        from aura.perception.equipment import EquipmentReader
+        hero = next((e.name for e,_ in coach.router.resolver.rows['hero']
+                     if e.name.casefold()==(a.player_hero or '').casefold()),None)
+        if not hero or a.no_capture:
+            p.error('Inventory requires game capture and a valid --player-hero')
+        equipment = EquipmentReader(hero,a.inventory_profile)
+        print('Experimental inventory enabled. Tab rows:',len(equipment.layout['board']))
     if not a.no_warmup:
         t=time.perf_counter()
         try: Client(host='http://127.0.0.1:11434',timeout=90,trust_env=False,follow_redirects=False).chat(model=coach.model,messages=[{'role':'user','content':'Reply ready.'}],options={'num_ctx':4096,'num_predict':8},keep_alive=-1); warmup['success']=True
@@ -44,6 +55,7 @@ def main():
         listener=PushToTalkListener(SpeechListenerConfig(device=a.microphone)); transcriber=SpeechTranscriber(SpeechTranscriptionConfig(initial_prompt=DOMAIN_PROMPT,model_path=a.whisper_model,cpu_threads=a.cpu_threads))
         print("Loaded Whisper:", Path(transcriber.config.model_path).resolve(), flush=True)
     live=LiveSession(a.hz,a.vision_interval,False); conv.live=live; rejected=[]; recent=['',0.]
+    live.equipment = equipment
     if not a.no_capture:
         live.start()
     pressed_at = 0.0

@@ -12,7 +12,7 @@ from aura.knowledge.context_evidence import ContextFact, Source
 class Replay:
     epoch = 1
     def context(self, snapshot):
-        live = self.turn.get('live_context', {})
+        live = self.turn.get('live_context') or {}
         health = live.get('health_fraction')
         if live.get('available') and health is not None:
             fact = ContextFact('health_fraction', health, Source.COMPUTER_VISION,
@@ -38,7 +38,7 @@ def main():
     elapsed = 0
     for n, turn in enumerate(source['turns'], 1):
         # Preserve approximate elapsed game time for expiring conversation facts.
-        frame = turn.get('live_context', {}).get('frame_id')
+        frame = (turn.get('live_context') or {}).get('frame_id')
         if previous in times and frame in times:
             gap = max(0, times[frame] - times[previous] - elapsed)
             for key, fact in conv.facts.items():
@@ -50,7 +50,10 @@ def main():
         while worker.current:
             ready = worker.poll()
             if ready:
-                worker.finish(req, ready[2], 'displayed')
+                if turn.get('outcome') == 'superseded' or turn.get('speech_skipped'):
+                    worker.cancel('source_interrupted')
+                else:
+                    worker.finish(req, ready[2], 'displayed')
                 break
             time.sleep(.005)
         elapsed = time.monotonic()-start

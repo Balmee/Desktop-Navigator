@@ -1,7 +1,8 @@
 """Bounded session memory and asynchronous, latest-request-wins reasoning."""
 import re, time, uuid, threading
 from collections import deque
-from aura.knowledge.context_evidence import ContextFact, ContextSnapshot, Source
+from aura.knowledge.context_evidence import ContextFact, ContextSnapshot, Source, USER_TTL
+from aura.knowledge.tactical_context import situation
 
 class Conversation:
     def __init__(self, coach, hero=None):
@@ -17,6 +18,12 @@ class Conversation:
                 text=re.sub(r'\b'+alias+r'\b',name,text,flags=re.I)
         # Only repair "count" before an exact hero, or the observed flying phrase.
         heroes = {e.name.casefold(): e.name for e, _ in self.coach.router.resolver.rows['hero']}
+        text = text.replace('\u2019', "'")
+        text = re.sub(r'^how much (?:help|hope) do i have(?=(?: right now)?[?!. ]*$)',
+                      'How much health do I have', text, flags=re.I)
+        text = re.sub(r'\bcounter-(?=\w)', 'counter ', text, flags=re.I)
+        if 'victor' in heroes and 'victal' not in heroes:
+            text = re.sub(r'\b(counter|against) victal\b', r'\1 Victor', text, flags=re.I)
         def counter(match):
             target = match[1].casefold()
             if target == 'indicta' and re.match(r'\s+flying\b', text[match.end():], re.I):
@@ -60,15 +67,50 @@ class Conversation:
             amount = budget[1].lower().replace(',', '')
             self.set_fact('available_souls', int(amount) if amount.isdigit() else
                           {'zero': 0, 'no': 0, 'sixteen hundred': 1600}[amount])
-        ownership = re.search(r"\bI (?:already )?(?:have|own)\s+(.+)", text, re.I)
-        if ownership and (item := named('item', ownership[1])):
-            previous = self.facts.get('owned_items')
-            items = previous.value if previous and time.monotonic()-previous.observed_at < 15 else ()
-            self.set_fact('owned_items', tuple(dict.fromkeys((*items, item))))
+        previous = self.facts.get('owned_items')
+        items = previous.value if previous and time.monotonic()-previous.observed_at < USER_TTL['owned_items'] else ()
+        statement = re.search(
+            r"(?:^|[.!?,]\s*)I(?:'ve| have)? (?:already |just )?"
+            r"(have|own|got|bought|purchased|built|picked up|sold|no longer own)\s+(.+)", text, re.I)
+        if statement and not re.search(r'\b(?:or|versus|vs)\b', statement[2].split('.')[0],re.I):
+            standalone = statement.start()==0
+            selling = statement[1].lower() in ('sold','no longer own')
+            for part in re.split(r',\s*|\s+and\s+', statement[2], flags=re.I):
+                item = named('item', part)
+                if not item:
+                    break
+                standalone = standalone and part.rstrip('.! ').casefold()==item.casefold()
+                if selling:
+                    items = tuple(x for x in items if x != item)
+                elif item not in items:
+                    items = (*items, item)
+                self.set_fact('owned_items', items)
+            else:
+                if standalone:
+                    return dict(success=True, text="Updated your reported items.", mode='inventory_update',
+                                reported_items=items, recommendations=[], transcript=text, resolved_question=q)
+        inventory_query = re.search(
+            r"\b(?:(?:what|which) (?:items? |else )?(?:did I buy|have I (?:bought|purchased|built|picked up)|do I (?:already )?own)"
+            r"|(?:what|which) items do I (?:already )?have|what(?:'s| is) in my inventory)"
+            r"(?: right now| so far)?[.!? ]*$",text,re.I)
+        if inventory_query:
+            from aura.knowledge.shopping import equipment
+            visible = []
+            if self.live and 'player_hero' in self.facts:
+                snap=ContextSnapshot(self.session,1,time.monotonic(),tuple(self.facts.values()))
+                _,view,epoch=self.live.context(snap)
+                player=self.facts['player_hero'].value
+                visible=equipment(view,resolver,player).get('self',{}).get(player,[])
+            answer = ("You've told me about " + ', '.join(items) + ". " if items else "")
+            if visible:
+                answer += "I can see " + ', '.join(visible) + ". "
+            return dict(success=True, visible_items=visible, text=answer+"I can't verify your full inventory.",
+                        mode='inventory_status', reported_items=items, recommendations=[],
+                        transcript=text, resolved_question=q)
         if re.fullmatch(r'can you hear me[.? !]*', text, re.I):
             return dict(success=True, text="Yes, I received your question.", mode='input_status',
                         recommendations=[], transcript=text, resolved_question=q)
-        if self.opponent and 'opponent_heroes' in self.facts and time.monotonic()-self.facts['opponent_heroes'].observed_at<30 and re.search(r"\b(?:his|her|their) healing\b",text,re.I):
+        if self.opponent and 'opponent_heroes' in self.facts and time.monotonic()-self.facts['opponent_heroes'].observed_at<USER_TTL['opponent_heroes'] and re.search(r"\b(?:his|her|their) healing\b",text,re.I):
             q=re.sub(r"\b(?:his|her|their) healing\b",self.opponent+"'s healing",q,flags=re.I)
             q+='; how to reduce enemy healing against '+self.opponent
         if self.history:
@@ -90,7 +132,7 @@ class Conversation:
                 if re.search(r"who am i playing|what hero am i playing",text,re.I):
                     answer="Your configured hero is "+str(self.facts['player_hero'].value) if 'player_hero' in self.facts else "I do not know your hero."
                 elif re.search(r"health",text,re.I):
-                    h=live.get('health_fraction'); answer=f"Your health bar is approximately {h*100:.0f} percent full." if h is not None else "I cannot currently read your health bar."
+                    h=situation(text,live)['estimated_health']; answer=f"Your health bar is approximately {h*100:.0f} percent full." if h is not None else "I cannot currently read your health bar."
                 else:
                     scene=live.get('unverified_visual_scene'); answer="I cannot currently see Deadlock." if not live.get('available') else "I can capture Deadlock, but I do not have a fresh visual interpretation."
                     if scene: answer="The visual model reports a "+str(scene.get('setting','unknown'))+" scene. "+"; ".join(str(e.get('name') or e.get('type','unknown'))+" at "+str(e.get('position','unknown')) for e in scene.get('entities',[]))

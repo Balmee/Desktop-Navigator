@@ -55,3 +55,76 @@ $env:PYTHONPATH="tests;src"
 Final sequential text replay data/validation/replay_43b3/20261216-164736/report.json produced 36/36 displayed results, one clarification, zero generic failure notices, zero deadlines. Median 312 ms, inclusive p95 536 ms from text submission through response polling. Uses saved transcripts and HUD context with approximate fact expiry, no real STT, audio output, game load or overlapping input. This cannot establish live delivery rate or factual accuracy. Item explanations and follow-ups remain limited by available evidence, generated prose and short fact expiry. Current game patch unverified.
 
 Decision: keep changes provisionally. Repeat the mixed quiet/noisy live set with interruptions and check actual playback, timing, expiry, budget and ownership before accepting 4.3B.3. Keep 4.4 pending.
+
+## 16 December 2026 | 4.3B.3G | Implemented, live confirmation pending
+
+Second live report fast_coaching_43b/20261216-170748 had 29 played and two superseded. Two health questions were routed to generated advice. The replay hypothesis was that narrow speech corrections and longer dialogue memory could fix this without extending sensor freshness.
+
+Changes in voice/conversation.py, knowledge/context_evidence.py, matchup.py, tactical_context.py and fast_coach.py cover health and Victor aliases, selected unsupported observation claims, reported purchase recall, opponent follow-ups, airborne stun priority within budget and misleading damage-reduction explanations. User-reported opponent and ownership windows are now 90 and 120 seconds. HUD and souls remain 1 and 5 seconds. tests/replay_43b3.py excludes source interruptions from committed history. tests/test_voice_43b3.py adds seven regression tests. Same suite as above passed 59/59.
+
+Sequential local Ollama text replay from both source reports using tests/replay_43b3.py. All paths below relative to data/validation. On 20261216:
+- fast_coaching_43b/20261216-163221 to replay_43b3/20261216-171738: 35 displayed, one source skip, one clarification. Median/p95 336/664 ms across 36.
+- fast_coaching_43b/20261216-170748 to replay_43b3/20261216-171752: 29 displayed, two source interruptions, one survival fallback. Median/p95 266/648.5 ms across 31.
+
+No deadlines or generic notices. Health aliases returned 91% and 47%, counter-victal resolved to Victor, Knockdown selected for flying, reported Healbane retained and Toxic Bullets recommended for Abrams. This checks saved text and HUD values, not fresh recognition, actual playback, overlapping inference or independent game truth. Generated explanations remain partially validated. Run eight focused live questions before 4.3 sign-off.
+
+## 16 December 2026 | Release 4.3 signed off for development
+
+The final live run 20261216-173855 produced eight played responses and one superseded response. Actual low-health decision was at 29%, and the follow-up came after 12 seconds. The transcript "I've already built Healbane. What items do I own?" exposed the final ownership gap.
+
+Updated voice/conversation.py to handle built, picked up, sold, multiple items and inventory questions using only explicitly reported catalogue items. Standalone updates bypass generation. tests/test_voice_43b3.py simulates 35 and 40 seconds after reporting ownership, plus 16 seconds since naming Abrams. Both retained the opponent and excluded Healbane. Existing expiry tests passed. Same nine targeted suites above, 62/62 passed.
+
+Reproduced using tests/replay_43b3.py with each fast_coaching_43b report. Local text replays under data/validation/replay_43b3, date 20261216.
+
+| Original | Replay | Turns | Displayed | Source interruptions/skips | Median / p95 ms |
+|---|---|---:|---:|---:|---|
+| 163221 | 174105 | 36 | 35 | 1 | 329 / 660 |
+| 170748 | 174120 | 31 | 29 | 2 | 281 / 641 |
+| 173855 | 174132 | 9 | 8 | 1 | 469 / 619 |
+
+All 76 generated results passed runtime success, explicit budget and known ownership checks. 72 eligible displays include one clarification and one survival fallback. Latest turns 7-9 recalled Healbane, resolved Abrams and selected Toxic Bullets. Replays cannot establish live speech accuracy or simultaneous cancellation. Keep the live 40-second follow-up and sub-20% decision as checks for the next integration run. Generated prose remains partly verified. No release publication or Git tag.
+
+## 4.4A | Environment and dataset tooling | In progress
+
+Python 3.11.9 on Windows. The voice runtime remains in .venv with CPU torch 2.15.0. For training use .venv-training, torch 2.14.1+cu130 and torchvision 0.29.1+cu130. pip check passed. Synthetic four-example convolution, backpropagation, parameter update and inference passed on CPU and RTX 5080, including torchvision NMS. No gameplay model trained. Reports in data/validation/perception/device-20261216-174247.json and device-20261216-174412.json.
+
+Recreate in a fresh environment from the project root:
+
+```powershell
+.venv\Scripts\python -m venv .venv-training
+.venv-training\Scripts\python -m pip install -r requirements-training.txt
+.venv-training\Scripts\python tools/check_training_device.py
+.venv\Scripts\python tools/perception_data.py replay data/calibration/health
+$env:PYTHONPATH="tools;src"
+.venv\Scripts\python tests/test_perception_data.py
+```
+
+Baseline adaptive health detection 8/8 calibration images, no independent labels or accuracy claim. See data/validation/perception/baseline-20261216-174315.json. Three simulated collection checks passed for background rejection, focus/window change rejection and WebP plus JSON sidecar.
+
+Opt in only during private practice. This saves full visible game images, potentially including overlays and chat. Hide sensitive content. Collection is separate from coaching and does not use the microphone. The timer starts immediately. Foreground and window identity are checked before and after capture. Verify live focus switching before accepting this gate.
+
+```powershell
+.venv\Scripts\python tools/perception_data.py collect --hero Infernus --scenario full-health --hz 1 --seconds 30
+```
+
+Switch into Deadlock, switch away briefly, then return. Replay with the same script using replay followed by the printed data/perception/raw session directory. Check saved frame contents and timestamps. Further work includes varied scenarios, repeatable crops and labels. No live images collected by this development run.
+
+## 16 December 2026 | 4.4B pilot-v1 | Tooling verified, holdouts pending
+
+Foreground pause and resume deferred to next collection by owner. Pilot goal was to test independent health labels, deterministic crops and masked PyTorch batches on the 21 saved Infernus frames. See docs/health-dataset.md for tools, commands and schema. The initial version used tools/build_health.py pilot-v1 data/perception/splits/pilot-v1.json. No new captures.
+
+Codex read current/max digits directly and visually checked the crop grid. Human confirmation pending. Fourteen full, seven partial, range 490/785 to 785/785. No negatives, critical health or independent sessions. Keep the entire session in train. Validation and test arrays deliberately empty. No exact duplicates or adjacent dHash flags. All frozen file hashes matched on a separate rebuild. Hidden Tk editor navigation/save tested on a temporary copy. Six build and loader tests passed. CUDA smoke test produced batches of 8, 8 and 5 RGB tensors at 192 by 128 with optional brightness jitter. No CNN trained.
+
+Evidence under data/perception/versions/pilot-v1 and data/validation/perception/pilot-v1-{loader,comparison}.json. Against provisional labels the classical estimator had 0.31 percentage points MAE overall, 0.93 on seven partial frames, maximum error 3.41 on frame 000014. This is descriptive training-session evidence only. Additional independent, varied sessions and a new versioned split plan are needed before holdout evaluation.
+
+## 4.4B extension | Spoken choices and visible inventory | Experimental
+
+See docs/equipment.md. Added constrained shop selection, opt-in inventory reader, Tab-tagged data collection, separate attempt log, layout calibration and replay. Tested 71 targeted cases across voice, collection and equipment suites. Synthetic scoreboard with local portraits and item icons separated self, ally and opponent. The Knockdown icon collided with Mystical Piano and was rejected. All 21 empty pilot frames had zero confirmed detections (data/validation/perception/equipment-20261216-180319.json). Three local coach text probes selected Healbane vs Abrams, Knockdown vs airborne Vindicta, and the sole affordable option without model inference. No live inventory labels, Tab calibration, accuracy or gameplay speed claim yet. Foreground interruption verification remains pending.
+
+## 16 December 2026 | 4.4A foreground retest and 4.4B inventory calibration
+
+Session 533c61e65bf841b387f80f8cccac0318. Reviewed all 83 game frames and checked matching sidecars and 101 audit entries. 18 unsaved attempts, including 11 between frames 52 and 53 (6.520 seconds). No unrelated window visible in saved images. Foreground pause/resume passed this observational check. Skip causes were not logged. Only 101 attempts in about 91 seconds despite the nominal 2 Hz target.
+
+See docs/equipment.md for reproduction. The player appears to be Seven despite the Infernus metadata. Preserved source files. First visible Healbane at 11, Monster Rounds at 43, Extra Charge at 62. All 67 non-Tab raw detections agreed with this sequence. Three of 16 Tab samples rejected (63, 69, 73). Frame 71 confirmed 3 player items, 25 allied items and 29 enemy items. Pilot calibration counts only, not independent accuracy. The previous 21 empty frames produced zero confirmations. 71 targeted tests passed.
+
+Evidence under data/validation/perception: inv-533c/audit.json and audit.png, equipment-20261216-182917.json and equipment-20261216-182918.json. Profile data/perception/board-v1.json is local and opt-in. Continue collecting independent labelled sessions for the other heroes and HUD states.
