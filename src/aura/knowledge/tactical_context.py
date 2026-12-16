@@ -11,7 +11,9 @@ def situation(question, live):
     return {'estimated_health':h if fresh else None,'three_second_trends':trends,'survival_priority':danger,'reported_no_troopers':unsupported,'objective':next((x for x in ('walker','guardian') if re.search(r'\b'+x+r'\b',q)),None)}
 
 def validate_situation(advice,s):
-    if s['survival_priority'] and not re.search(r'\b(?:retreat(?:ing)?|disengag(?:e|ing|ement)|escap(?:e|ing)|move backward|cover|break line of sight|fall back|back off)\b',advice,re.I):
+    if s['survival_priority'] and re.search(r"\b(?:don['\u2019]t|do not|never|avoid)\s+(?:move away|retreat|disengage|escape|back off|fall back)\b",advice,re.I):
+        raise ValueError('Survival priority contradicted')
+    if s['survival_priority'] and not re.search(r'\b(?:retreat(?:ing)?|disengag(?:e|ing|ement)|escap(?:e|ing)|move backward|move away from (?:the )?(?:enemy|enemies|danger|fight)|cover|break line of sight|fall back|back off)\b',advice,re.I):
         raise ValueError('Survival priority not addressed')
     if s['reported_no_troopers'] and s['objective']=='walker' and not re.search(r'\b(?:wait|retreat|disengage|back off|fall back|troopers|wave)\b',advice,re.I):
         raise ValueError('Reported lack of troopers not addressed')

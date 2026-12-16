@@ -1,6 +1,10 @@
 # AURA — Adaptive Understanding, Reasoning & Assistance
 
-This starter implements the first development slice:
+## Fast voice coaching (4.3B.1)
+
+From the project root, run `.venv\Scripts\python tests/run_fast_voice_b.py --microphone 1 --no-capture` for voice only. Remove `--no-capture` for foreground Deadlock HUD capture. Hold H, speak after "Listening...", then release H to send. No wake phrase is needed. H only activates AURA when Deadlock is in the foreground, including with --no-capture. Switching away cancels recording. Release and press H again in Deadlock to retry. H still reaches the game. The microphone opens on press. Holds beyond 30 seconds are discarded. Ctrl+C exits. Both modes save local JSON reports including transcripts under data/validation/fast_coaching_43b. Continuous vision-model inference stays off. The default is local models/whisper/base.en (CPU int8). Use `--whisper-model models/whisper/small.en` for comparison. See [checkpoint evidence](docs/checkpoints.md).
+
+## Original starter features
 - Local text conversation through Ollama
 - Explicit, on-demand screenshot capture
 - Visual question answering through a local vision-language model

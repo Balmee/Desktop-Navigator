@@ -13,7 +13,7 @@ from faster_whisper import WhisperModel
 
 @dataclass(frozen=True)
 class SpeechTranscriptionConfig:
-    model_path: str = "models/whisper/small.en"
+    model_path: str = "models/whisper/base.en"
 
     device: str = "cpu"
     compute_type: str = "int8"

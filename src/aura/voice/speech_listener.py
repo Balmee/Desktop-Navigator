@@ -55,9 +55,11 @@ class SpeechUtterance:
     rms_amplitude: float
 
     completion_reason: str
+    last_voice_block_at: float | None = None
 
     def metadata(self) -> dict:
         return {
+            "last_voice_block_at": self.last_voice_block_at,
             "utterance_id": self.utterance_id,
             "sample_rate": self.sample_rate,
             "started_at": self.started_at,

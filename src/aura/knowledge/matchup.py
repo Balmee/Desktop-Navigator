@@ -4,8 +4,8 @@ from .grounded_knowledge import compact_evidence
 from .mechanics_ranker import matches
 
 RULES=(('sustain',r'\bheal\w*|regeneration|lifesteal',r'','enemy_healing_reduction'),
-       ('spirit damage',r'spirit damage',r'spirit resist',None),
-       ('weapon damage',r'weapon damage|bullet damage|fire rate',r'bullet resist|bullet damage immunity',None),
+       ('spirit damage',r'spirit damage',r'\b(?:gain\w*|grant\w*)[^.]{0,60}\bspirit resist',None),
+       ('weapon damage',r'weapon damage|bullet damage|fire rate',r'\b(?:gain\w*|grant\w*)[^.]{0,60}\bbullet resist|bullet damage immunity',None),
        ('mobility',r'\bfly\w*|\bflight\b|airborne|move speed|dash',r'\bstun\w*|immobiliz\w*|movement slow',None),
        ('control',r'\bstun\w*|\bslow\w*|silence',r'debuff resist|remove debuff',None))
 

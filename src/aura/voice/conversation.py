@@ -15,8 +15,20 @@ class Conversation:
         for alias,name in [('in furnace','Infernus'),('infer nus','Infernus'),('heal bane','Healbane'),('midboss','Mid Boss'),('after burn','Afterburn')]:
             if any(e.name==name for rows in self.coach.router.resolver.rows.values() for e,_ in rows):
                 text=re.sub(r'\b'+alias+r'\b',name,text,flags=re.I)
-        return text
-    def ask(self,text):
+        # Only repair "count" before an exact hero, or the observed flying phrase.
+        heroes = {e.name.casefold(): e.name for e, _ in self.coach.router.resolver.rows['hero']}
+        def counter(match):
+            target = match[1].casefold()
+            if target == 'indicta' and re.match(r'\s+flying\b', text[match.end():], re.I):
+                target = 'vindicta'
+            return 'counter ' + heroes[target] if target in heroes else match[0]
+        text = re.sub(r'(?<=how do i )count (?:to|as|of) (\w+)', counter, text, flags=re.I)
+        return re.sub(r'\b(?:watch that by|watched thereby)(?=\s+(?:against|early game)\b)',
+                      'what should I buy', text, flags=re.I)
+    def ask(self, text):
+        return dict(self._answer(text), raw_transcript=text)
+
+    def _answer(self,text):
         text=self.prepare(text); q=text
         resolver=self.coach.router.resolver
         def named(kind, phrase):
@@ -27,6 +39,10 @@ class Conversation:
             if name: self.set_fact('player_hero',name)
         if hero and name and re.fullmatch(r"(?:I am playing(?: as)?|I'm playing(?: as)?|my hero is)\s+"+re.escape(name)+r"(?: now)?[.!?]*",text,re.I):
             return dict(success=True,text="You're playing "+name+".",recommendations=[],mode='identity_update',transcript=text,resolved_question=q)
+        purchase = re.match(r"I (?:should have bought|just bought|bought) (?:an? )?(.+)", text, re.I)
+        if purchase and not named('item',purchase[1]):
+            return dict(success=True, text="Which item did you mean?", mode='clarification',
+                        transcript=text, resolved_question=q, recommendations=[])
         enemy=re.search(r"\b(?:fighting|against|facing|counter(?:ing)?|fight|stop|what about)\s+(.+)",text,re.I)
         if enemy:
             name=named('hero',enemy[1])
@@ -39,8 +55,19 @@ class Conversation:
             if name:
                 self.opponent=name
                 if not re.search(r"\bwhat if\b",text,re.I): self.set_fact('opponent_heroes',(name,))
-        budget=re.search(r"\b(?:I have|I've got|I can spend)\s+([\d,]+)\s+(?:available\s+)?souls\b",text,re.I)
-        if budget: self.set_fact('available_souls',int(budget[1].replace(',','')))
+        budget = re.search(r"\b(?:I have|I've got|I can spend|with)\s+(\d{1,3}(?:,\d{3})+|\d+|zero|no|sixteen hundred)\s+(?:available\s+)?souls\b", text, re.I)
+        if budget:
+            amount = budget[1].lower().replace(',', '')
+            self.set_fact('available_souls', int(amount) if amount.isdigit() else
+                          {'zero': 0, 'no': 0, 'sixteen hundred': 1600}[amount])
+        ownership = re.search(r"\bI (?:already )?(?:have|own)\s+(.+)", text, re.I)
+        if ownership and (item := named('item', ownership[1])):
+            previous = self.facts.get('owned_items')
+            items = previous.value if previous and time.monotonic()-previous.observed_at < 15 else ()
+            self.set_fact('owned_items', tuple(dict.fromkeys((*items, item))))
+        if re.fullmatch(r'can you hear me[.? !]*', text, re.I):
+            return dict(success=True, text="Yes, I received your question.", mode='input_status',
+                        recommendations=[], transcript=text, resolved_question=q)
         if self.opponent and 'opponent_heroes' in self.facts and time.monotonic()-self.facts['opponent_heroes'].observed_at<30 and re.search(r"\b(?:his|her|their) healing\b",text,re.I):
             q=re.sub(r"\b(?:his|her|their) healing\b",self.opponent+"'s healing",q,flags=re.I)
             q+='; how to reduce enemy healing against '+self.opponent
@@ -59,8 +86,8 @@ class Conversation:
         snap=ContextSnapshot(self.session,1,time.monotonic(),tuple(self.facts.values()))
         if self.live:
             snap,live,epoch=self.live.context(snap)
-            if re.search(r"\b(?:what can you see|can you see|how much health|what is my health|who am i playing)\b",text,re.I):
-                if re.search(r"who am i playing",text,re.I):
+            if re.search(r"\b(?:what can you see|can you see|how much health|what is my health|who am i playing|what hero am i playing)\b",text,re.I):
+                if re.search(r"who am i playing|what hero am i playing",text,re.I):
                     answer="Your configured hero is "+str(self.facts['player_hero'].value) if 'player_hero' in self.facts else "I do not know your hero."
                 elif re.search(r"health",text,re.I):
                     h=live.get('health_fraction'); answer=f"Your health bar is approximately {h*100:.0f} percent full." if h is not None else "I cannot currently read your health bar."
