@@ -128,3 +128,19 @@ Session 533c61e65bf841b387f80f8cccac0318. Reviewed all 83 game frames and checke
 See docs/equipment.md for reproduction. The player appears to be Seven despite the Infernus metadata. Preserved source files. First visible Healbane at 11, Monster Rounds at 43, Extra Charge at 62. All 67 non-Tab raw detections agreed with this sequence. Three of 16 Tab samples rejected (63, 69, 73). Frame 71 confirmed 3 player items, 25 allied items and 29 enemy items. Pilot calibration counts only, not independent accuracy. The previous 21 empty frames produced zero confirmations. 71 targeted tests passed.
 
 Evidence under data/validation/perception: inv-533c/audit.json and audit.png, equipment-20261216-182917.json and equipment-20261216-182918.json. Profile data/perception/board-v1.json is local and opt-in. Continue collecting independent labelled sessions for the other heroes and HUD states.
+
+## 4.4B.5 | Expanded collection complete, evaluation in progress
+
+All 1,757 frames matched metadata and collection logs. 219 had Tab held. No exact decoded duplicates. The session split in data/perception/splits/expanded-v1.json reserves Infernus, Seven, Abrams and Haze for training (1,140), a second Seven session for development (304) and Shiv for final testing (313, integrity checks only). Excludes both pilots.
+
+The split above applies to equipment. Treat both Seven sessions and Shiv as recordings of other players. Exclude them from health training and scoring via data/perception/health_exclusions.json. Blue and orange bars are outside the live white HUD target. The earlier Seven health results do not measure live performance. Retain provisional readings for reference only. Review Infernus, Abrams and Haze for eligible white HUD examples before assigning separate health splits.
+
+Seven's observed inventory matched 88/88 slots across ten samples. Tab frame 150 matched 39/92 occupied slots across five recognised heroes. Ownership is relative to the observed hero. Expand scoreboard coverage and check additional boards before evaluating equipment on Shiv. See data/validation/perception/expanded-v1/evaluation.json.
+
+## 4.4B.5 | Signed off for dataset expansion and offline baseline evaluation
+
+Supersedes the interim review above. See data/validation/perception/expanded-v1/review.json and docs/equipment.md. Replayed all 843 eligible white HUD frames. Infernus, Abrams and Haze returned 222, 271 and 222 estimates respectively. Sampled every tenth frame starting at 4 and every twentieth starting at 9. All 106 visible readings returned estimates, with 0.565 percentage points mean absolute error and 3.89 maximum. All 20 hidden samples returned unknown. The dark outline retry recovered four missed readings. After prolonged absence, partial readings were withheld at Infernus 198-199, Abrams 265 and Haze 155. These sessions informed development. No independent white HUD match was reserved.
+
+The 29-hero v2 profile matched 56/85 items on Shiv frame 109 before calibration. All 56 had correct ownership. The opt-in 33-hero v3 profile matched 365/365 confirmed slots on four reviewed boards including the shifted Haze layout. The 88 observed HUD item checks still passed. In the four matches v3 returned items for 12 heroes on 199/204 Tab frames, 11 on one and none on four. Two frames lacked the board and two had an obscured player label. The target dummy session is excluded from team evaluation. Labels are provisional and some were corrected after inspecting discrepancies. These are calibration checks. Use a fresh match for independent v3 and white HUD testing before live promotion.
+
+76 targeted voice, perception and equipment regressions and six health build tests passed. Next checkpoint is 4.4C. Full annotation, trained-model evaluation and default live enablement remain separate work.

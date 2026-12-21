@@ -158,6 +158,19 @@ class EquipmentReader:
                 portrait = match(row['portrait'],'hero')
                 if portrait:
                     rows.append((row['side'],portrait[0],row['slots']))
+            # An extra header moves the entire grid. Never mix offsets or
+            # infer the player's side from an obscured name.
+            if not rows and self.layout.get('alternate_header'):
+                def shifted(box):
+                    x, y, right, bottom = box
+                    return x, y + 8, right, bottom + 8
+                for row in self.layout['board']:
+                    portrait = match(shifted(row['portrait']), 'hero')
+                    if portrait:
+                        rows.append((row['side'], portrait[0], [shifted(s) for s in row['slots']]))
+                if len(rows) < 3:
+                    self.previous = None
+                    return
             own = [side for side,hero,_ in rows if hero.casefold()==self.player.casefold()]
             if len(own)!=1 or len({hero for _,hero,_ in rows})!=len(rows):
                 self.previous = None

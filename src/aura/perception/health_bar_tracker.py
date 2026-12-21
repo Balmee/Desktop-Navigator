@@ -130,6 +130,19 @@ class HealthBarTracker:
                     "height": height,
                 })
 
+        # Green scenery and damage overlays can hide the outline in the broad
+        # mask. Retry the native 1080p template using just the dark HUD ink.
+        if image.size == (1920, 1080) and not any(c["score"] >= .70 for c in candidates):
+            hsv = cv2.cvtColor(np.asarray(result["crop"].convert("RGB")), cv2.COLOR_RGB2HSV)
+            ink = cv2.inRange(hsv, (36, 110, 18), (53, 255, 65))
+            template = self.templates["normal"]
+            scores = cv2.matchTemplate(ink, template, cv2.TM_CCORR_NORMED)
+            _, score, _, (x, y) = cv2.minMaxLoc(scores)
+            if score >= .70:
+                candidates.append(dict(template="normal", score=round(score, 4),
+                                       scale=1., x=x, y=y, width=template.shape[1],
+                                       height=template.shape[0], mask="ink"))
+
         candidates.sort(
             key=lambda item: item["score"],
             reverse=True,

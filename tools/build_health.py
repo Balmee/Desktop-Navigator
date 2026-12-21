@@ -84,6 +84,8 @@ def build(root, version, plan):
     if destination.exists():
         raise FileExistsError("Use a new version. Frozen builds cannot be overwritten.")
     parent.mkdir(parents=True,exist_ok=True)
+    exclusions = root / "health_exclusions.json"
+    excluded = {key.casefold() for key in read(exclusions)} if exclusions.exists() else set()
     rows, seen, near, duplicates, session_ids = [], {}, [], [], set()
     if set(plan) != set(SPLITS):
         raise ValueError("Plan requires train, val and test session lists")
@@ -92,6 +94,8 @@ def build(root, version, plan):
         for split in SPLITS:
             for session in sorted(plan[split]):
                 key = identifier(session).casefold()
+                if key in excluded:
+                    raise ValueError(f"Excluded health recording {session}")
                 if key in session_ids:
                     raise ValueError("A session cannot appear twice")
                 session_ids.add(key)

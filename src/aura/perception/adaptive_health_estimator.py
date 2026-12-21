@@ -51,6 +51,8 @@ class AdaptiveHealthEstimator:
 
     def __init__(self):
         self.tracker = HealthBarTracker()
+        self._missing_frames = 0
+        self._return_fill = None
 
     def estimate(
         self,
@@ -70,7 +72,10 @@ class AdaptiveHealthEstimator:
 
         candidate = tracking["best_candidate"]
 
-        def unknown(reason):
+        def unknown(reason, *, missing=True):
+            if missing:
+                self._missing_frames += 1
+                self._return_fill = None
             return {
                 "detected": False,
                 "health_fraction": None,
@@ -318,6 +323,16 @@ class AdaptiveHealthEstimator:
             )
         )
 
+
+        # After death the digits reset before the bar finishes filling.
+        # Withhold the first partial reading and at most one more if still
+        # rapidly filling. A stable low reading is released on the next frame.
+        reacquired = self._missing_frames >= 3
+        rising = self._return_fill is not None and fraction > self._return_fill + .15
+        self._missing_frames = 0
+        self._return_fill = fraction if reacquired and fraction < .95 else None
+        if (reacquired or rising) and fraction < .95:
+            return unknown("Waiting for health bar to settle after absence.", missing=False)
 
         estimated_health = (
             round(maximum_health * fraction)
