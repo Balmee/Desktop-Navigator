@@ -47,6 +47,20 @@ class BuildTests(unittest.TestCase):
         output=build(self.root,'one',self.plan)
         self.assertEqual(len(read(output/'train.json')),1)
 
+    def test_reviewed_only_requires_explicit_opt_in(self):
+        self.sample("a", "000001", "blue")
+        path = self.root/"annotations/a.json"
+        labels = read(path)
+        del labels["frames"]["000001"]
+        write(path, labels)
+        with self.assertRaisesRegex(ValueError, "Missing"):
+            build(self.root, "strict", self.plan)
+        out = build(self.root, "partial", self.plan, reviewed_only=True)
+        self.assertEqual([r["frame"] for r in read(out/"train.json")], ["000000"])
+        write(self.root/"health_exclusions.json", {"a": "spectator"})
+        with self.assertRaisesRegex(ValueError, "Excluded"):
+            build(self.root, "excluded", self.plan, reviewed_only=True)
+
     def test_split_leakage(self):
         with self.assertRaisesRegex(ValueError,'session'):
             build(self.root,'bad',dict(self.plan,test=['a']))

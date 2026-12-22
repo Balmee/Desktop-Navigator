@@ -23,6 +23,8 @@ def main():
     p=argparse.ArgumentParser()
     p.add_argument('--inventory',action='store_true',help='Experimental 1080p personal inventory')
     p.add_argument('--inventory-profile',help='Calibrated HUD and Tab layout JSON')
+    p.add_argument('--map-shadow',action='store_true',help='Log tentative minimap regions without advising on them')
+    p.add_argument('--souls',action='store_true',help='Read confirmed 1080p match time and spendable souls from the HUD')
     p.add_argument('--no-capture', action='store_true')
     p.add_argument('--microphone',type=int,default=1); p.add_argument('--player-hero'); p.add_argument('--text',action='store_true'); p.add_argument('--text-only',action='store_true'); p.add_argument('--no-warmup',action='store_true'); p.add_argument('--hz',type=float,default=10); p.add_argument('--vision-interval',type=float,default=5); p.add_argument('--no-vision',action='store_true'); p.add_argument('--whisper-model',default=SpeechTranscriptionConfig.model_path); p.add_argument('--cpu-threads',type=int,default=4); a=p.parse_args()
     coach=create_coach(); warmup={}
@@ -56,6 +58,18 @@ def main():
         print("Loaded Whisper:", Path(transcriber.config.model_path).resolve(), flush=True)
     live=LiveSession(a.hz,a.vision_interval,False); conv.live=live; rejected=[]; recent=['',0.]
     live.equipment = equipment
+    if a.map_shadow:
+        if a.no_capture:
+            p.error('--map-shadow requires Deadlock capture')
+        from aura.perception.minimap import MapReader
+        live.map_shadow = MapReader()
+    if a.souls:
+        if a.no_capture:
+            p.error('--souls requires Deadlock capture')
+        from aura.perception.souls import SoulsReader
+        from aura.perception.match_clock import MatchClock
+        live.souls_reader = SoulsReader()
+        live.clock_reader = MatchClock()
     if not a.no_capture:
         live.start()
     pressed_at = 0.0

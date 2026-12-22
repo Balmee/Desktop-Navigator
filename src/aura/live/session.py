@@ -14,6 +14,11 @@ from aura.knowledge.context_evidence import ContextFact, ContextSnapshot, Source
 class LiveSession:
     def __init__(self,hz=10,vision_interval=5,vision=True):
         self.equipment = None
+        self.souls_reader = None
+        self.map_shadow = None
+        self.clock_reader = None
+        self.match_seconds = None
+        self.souls = None
         self.items = []
         self.equipment_error = None
         self.engine=ContinuousPerceptionEngine(target_hz=hz)
@@ -38,12 +43,29 @@ class LiveSession:
                     except Exception as exc:
                         self.equipment_error = str(exc)
                         self.equipment = None
+                souls = None
+                if self.souls_reader:
+                    souls = self.souls_reader.observe(
+                        self.engine.last_image if o.frame_available else None, o.monotonic_timestamp)
+                observation = o.to_dict()
+                seconds = None
+                if self.clock_reader:
+                    seconds = self.clock_reader.observe(
+                        self.engine.last_image if o.frame_available else None, o.monotonic_timestamp)
+                    observation['match_seconds'] = seconds
+                if self.map_shadow:
+                    observation['map_shadow'] = self.map_shadow.observe(
+                        self.engine.last_image if o.frame_available else None, o.monotonic_timestamp)
+                if self.souls_reader:
+                    observation['available_souls'] = souls
                 with self.lock:
+                    self.match_seconds = seconds
+                    self.souls = souls
                     self.items = self.equipment.snapshot(time.monotonic()) if self.equipment else []
                     if o.frame_available != self.available:
                         self.epoch+=1; self.scene=None; self.available=o.frame_available
                         if self.worker:self.worker.invalidate(self.epoch)
-                    self.current=(o,t,s); self.observations.append(o.to_dict()); self.events.extend(asdict(x) for x in e.events)
+                    self.current=(o,t,s); self.observations.append(observation); self.events.extend(asdict(x) for x in e.events)
                     if self.worker:
                         for r in self.worker.poll_results():
                             self.results.append(r.to_dict())
@@ -62,6 +84,12 @@ class LiveSession:
                     data={'available':True,'frame_id':o.frame_id,'health_fraction':o.health_fraction,'health_age_seconds':age,'health_trends':[asdict(x) for x in t.health_trends if x.available]}
                     if self.items:
                         data['equipment'] = self.items
+                    if getattr(self,'match_seconds',None) is not None:
+                        data['match_seconds'] = self.match_seconds
+                    if self.souls is not None:
+                        data['available_souls'] = self.souls
+                        facts.append(ContextFact('available_souls', self.souls, Source.OCR,
+                            o.monotonic_timestamp, snapshot.session_id, snapshot.continuity_id, uuid.uuid4().hex))
                     if o.health_detected and o.health_fraction is not None:
                         facts.append(ContextFact('health_fraction',o.health_fraction,Source.COMPUTER_VISION,o.monotonic_timestamp,snapshot.session_id,snapshot.continuity_id,uuid.uuid4().hex))
                     if self.scene and now-self.scene.captured_at<=5:

@@ -3,9 +3,10 @@ import json,re,time
 from .grounded_knowledge import compact_evidence
 from .retrieval import normalise
 from .shopping import selection, equipment
+from .purchase_plan import phase_for, plan_purchase
 from functools import lru_cache
 from .mechanics_ranker import goals
-from .matchup import matchup_candidates
+from .matchup import matchup_candidates, observed_threats
 from .tactical_context import situation, validate_situation, validate_observation_claims
 from .mechanics_guard import MechanicsGuard, objective_constraints
 
@@ -13,13 +14,17 @@ class FastCoach:
     def __init__(self,router,ranker,client,model='qwen3-vl:8b-instruct'):
         self.router=router; self.ranker=ranker; self.client=client; self.model=model; self.guard=MechanicsGuard(router.resolver)
     @lru_cache(maxsize=256)
-    def _effect(self, name):
+    def _item_data(self, name):
         for e in self.router.retriever.resolve_item(name).evidence:
             if e.name == name:
                 data = compact_evidence(e)['data']
                 data = data.get('item', data)
-                return str((data.get('description') or {}).get('desc',''))[:140]
-        return ''
+                return data
+        return {}
+
+    def _effect(self, name):
+        data = self._item_data(name)
+        return str((data.get('description') or {}).get('desc',''))[:140]
 
     def ask(self,question,snapshot,live=None):
         start=time.perf_counter()
@@ -34,7 +39,9 @@ class FastCoach:
         if route['disposition'] in ('clarify','out_of_domain'):
             return dict(success=True,text='Which Deadlock situation are you referring to?' if route['disposition']=='clarify' else 'I can help with Deadlock gameplay.',route=route,recommendations=[])
         build=primary in ('build','counter_build'); tactical=primary in ('emergency_survival','engagement','disengagement')
-        choices = None if tactical else selection(q, self.router.resolver)
+        shop_question = re.sub(r'\s+or save(?: up)?[?.! ]*$', '', q, flags=re.I)
+        shop_question = re.sub(r'\s+(?:now )?or save (?:up )?for ', ' or ', shop_question, flags=re.I)
+        choices = None if tactical else selection(shop_question, self.router.resolver)
         if choices is not None:
             if len(choices) < 2:
                 return dict(success=True, mode='clarification', route=route, recommendations=[],
@@ -49,7 +56,7 @@ class FastCoach:
                 for side in ('enemy','ally'):
                     for names in visible.get(side,{}).values():
                         for name in names:
-                            if len(effects)<10 and (effect:=self._effect(name)):
+                            if name not in effects and (effect:=self._effect(name)):
                                 effects[name] = effect
                 known['equipment_effects'] = effects
                 own = visible.get('self',{}).get(known.get('player_hero'),[])
@@ -71,6 +78,16 @@ class FastCoach:
         if build and route['context']['available_souls']['status']=='conflicting':
             return dict(success=True, text='How many souls do you have available now?', mode='clarification',
                         route=route, recommendations=[])
+        if build:
+            requested = re.search(r'\b(early|mid|late)[ -]?game\b',q,re.I)
+            if requested:
+                known['phase'] = requested[1].lower()+'_game'
+            if live and live.get('available') and type(live.get('match_seconds')) is int:
+                known['match_seconds'] = live['match_seconds']
+                known.setdefault('phase',phase_for(live['match_seconds']))
+            plan = plan_purchase(self,q,route,choices)
+            if plan:
+                return plan
         if build and budget == 0:
             return dict(success=True,text='You have no available souls for a positive-cost purchase. Save for your next item.',recommendations=[],route=route)
         owned={normalise(x) for x in known.get('owned_items',())}; records=[]; candidates={}; seen=set(); warnings=list(route['warnings'])
@@ -80,9 +97,13 @@ class FastCoach:
             alias=f'E{len(records)+1}'; row=dict(record,ref=alias)
             if len(json.dumps(records+[row],ensure_ascii=False).encode())>6500: return None
             seen.add(key); records.append(row); return alias
+        deferred = []
         def item(e):
             r=compact_evidence(e); d=r['data'].get('item',r['data']); cost=d.get('cost'); name=r['name']
-            if type(cost) is not int or cost<0 or (budget is not None and cost>budget) or normalise(name) in owned or any(normalise(x['name'])==normalise(name) for x in candidates.values()): return
+            if type(cost) is not int or cost<0 or normalise(name) in owned or any(normalise(x['name'])==normalise(name) for x in candidates.values()): return
+            if budget is not None and cost > budget:
+                deferred.append((cost,name))
+                return
             if len(candidates)>=4: return
             # Keep descriptive evidence, not the entire property catalogue.
             r=dict(r,data={k:d[k] for k in ('name','cost','description','tooltip_text') if k in d})
@@ -95,12 +116,13 @@ class FastCoach:
             query=q
             if re.search(r'\b(?:enemy|opponent)\b',q,re.I) and re.search(r'\bheal(?:s|ing)?\b',q,re.I): query+=' enemy healing reduction'
             if choices:
+                observed_threats(q,known,self.router.resolver,self._item_data)
                 for choice in choices:
                     for evidence in retriever.resolve_item(choice.id).evidence:
                         if evidence.entity_id == choice.id:
                             item(evidence)
-            elif primary=='counter_build' or known.get('visible_equipment',{}).get('enemy') or (not goals(query) and (known.get('opponent_heroes') or re.search(r'\bagainst\b',q,re.I))):
-                ranked,matchup=matchup_candidates(q,known,retriever,self.router.resolver)
+            elif primary=='counter_build' or (not goals(query) and (known.get('visible_equipment',{}).get('enemy') or known.get('opponent_heroes') or re.search(r'\bagainst\b',q,re.I))):
+                ranked,matchup=matchup_candidates(q,known,retriever,self.router.resolver,self._item_data)
                 for e,hit in ranked:
                     item(e)
                     for candidate in candidates.values():
@@ -161,7 +183,11 @@ class FastCoach:
             return dict(success=True, text=text, mode='constrained_selection',route=route,
                         evidence=records,recommendations=[rec])
         if choices and not candidates:
-            return dict(success=True, text='None of those choices is verified as affordable and unowned.',
+            text = 'None of those choices is verified as affordable and unowned.'
+            if deferred:
+                cost,name = min(deferred)
+                text = f'Save {cost-budget} more souls for {name}, the cheapest remaining choice.'
+            return dict(success=True, text=text,
                         mode='selection_unavailable',route=route,recommendations=[])
         if build and not candidates:
             return dict(success=True,text='No matching purchase could be verified from the local knowledge and current constraints.',recommendations=[],route=route,warnings=warnings)
@@ -184,9 +210,18 @@ class FastCoach:
         if any(r['allowed'] for r in constraints): prompt+=' Guardian melee attacks alone may be parried; do not imply its ranged attacks can be parried.'
         if mode=='mechanical': prompt+=' Explain only the requested mechanic; distinguish upgrades from base effects.'
         prompt+=' Finish the JSON immediately after one concise sentence. Do not repeat advice.'
+        if tactical:
+            prompt+=' Weigh HP alongside damage trend, support and objective pressure. Normal HP alone does not make a push safe. Borderline HP is uncertain around 20 percent.'
         if tactical and situ['survival_priority']: prompt+=' Prioritize disengagement over damage or objective progress.'
         if tactical and situ['reported_no_troopers'] and situ['objective']=='walker': prompt+=' Address the reported lack of trooper support; favor waiting or disengaging.'
-        payload=dict(opponent_abilities=[dict(owner=a['owner'],name=a['name'],description=str(a['description'])[:300]) for a in matchup],situation=situ,question=q,intents=intents,known=known,missing=route['missing'],maximum_words=words,mechanics_constraints=constraints,evidence=records,purchase_candidates=candidates)
+        prompt_known = dict(known)
+        if build and known.get('visible_equipment'):
+            # Rank using the full board, but bound the amount of prose sent to the model.
+            relevant = [n for names in known.get('counter_evidence',{}).values() for n in names]
+            effects = known.get('equipment_effects',{})
+            prompt_known['equipment_effects'] = {n:effects[n] for n in list(dict.fromkeys(relevant))[:6] if n in effects}
+            prompt+=' Prioritize recent enemy item evidence and the requested threat. Use hero abilities as secondary context. Treat observed items as partial. Respect the spendable budget.'
+        payload=dict(opponent_abilities=[dict(owner=a['owner'],name=a['name'],description=str(a['description'])[:180]) for a in matchup[:6]],situation=situ,question=q,intents=intents,known=prompt_known,missing=route['missing'],maximum_words=words,mechanics_constraints=constraints,evidence=records,purchase_candidates=candidates)
         if live is not None:
             payload['live_observation']={k:v for k,v in live.items() if k in ('available','health_fraction','health_age_seconds')}
             prompt+=' Visual scene is provisional and may be several seconds old. Never infer safe directions, ability readiness or enemy identity from uncertain evidence. Use only player abilities for action recommendations.'

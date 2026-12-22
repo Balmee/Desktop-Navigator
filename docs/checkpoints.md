@@ -144,3 +144,65 @@ Supersedes the interim review above. See data/validation/perception/expanded-v1/
 The 29-hero v2 profile matched 56/85 items on Shiv frame 109 before calibration. All 56 had correct ownership. The opt-in 33-hero v3 profile matched 365/365 confirmed slots on four reviewed boards including the shifted Haze layout. The 88 observed HUD item checks still passed. In the four matches v3 returned items for 12 heroes on 199/204 Tab frames, 11 on one and none on four. Two frames lacked the board and two had an obscured player label. The target dummy session is excluded from team evaluation. Labels are provisional and some were corrected after inspecting discrepancies. These are calibration checks. Use a fresh match for independent v3 and white HUD testing before live promotion.
 
 76 targeted voice, perception and equipment regressions and six health build tests passed. Next checkpoint is 4.4C. Full annotation, trained-model evaluation and default live enablement remain separate work.
+
+## 4.4C | In progress | Offline health prototype
+
+Trained health-c3 on CUDA with the session-disjoint health-c1 dataset. See docs/health-dataset.md for the split, reproduction steps and model limitations. Epoch 59 returned all 32 visible Haze readings with 1.86 percentage points mean error but accepted five of 14 absent frames. The classical baseline remains preferable. No live integration. Eleven builder and network tests passed.
+
+Corrected Infernus frames 89 and 94 from 867 to 826 maximum HP after reading enlarged digits. The refreshed 4.4B.5 report now shows 0.538 percentage points aggregate mean error over the original 106 visible samples. The historical sign-off stands.
+
+## 4.4C.4 and 4.4C.5 | Offline improvements complete
+
+See docs/health-dataset.md and data/validation/perception/health-c45-review.json. Reviewed 520 more frames. Two development folds reduced false HUD readings from 23 to zero on 112 absent frames. Guarded C45 returned 497/499 visible readings. Mean error on 492 shared frames fell from 1.887 to 0.428 percentage points. Classical scored 0.582. The C45 maximum guarded error of 6.70 still slightly exceeds classical at 6.50. Trained a separate candidate on all 864 samples and verified replay on Infernus. Fourteen targeted tests passed. No live model switch. Next is fresh 4.4C.6 evaluation before performance and integration review.
+
+## 4.4C.6 | Bebop independent visible-health evaluation complete
+
+Fresh session eccf52f164cf4d7388ba11f7a67e34fb. Frozen model and classical replay before scoring. All 315 frames at 1080p have provisional visible digit labels. No matching training file hashes. 317 attempts, two skips, 298.26 seconds, no gap over two seconds. No independent test of sustained focus loss, hidden HUD or respawn in this collection.
+
+C45 returned 314 readings versus 296 classical. On 295 shared frames mean absolute errors were 0.956 and 1.077 percentage points. On 76 frames at or below 20 percent HP, C45 returned all 76 and classical returned 57. Classical was more accurate on those 57 shared low frames (1.31 versus 1.93 points). C45 flagged five readings above the threshold as low. Frame 107 was withheld. Worst C45 error was 6.63 points during rapid healing. No tuning on Bebop.
+
+Proceed to 4.4C.7 performance and shadow integration only. Keep existing coaching defaults. Include death, respawn, menus, focus loss and rapid healing in shadow validation before promotion. Evidence in data/validation/perception/c6/audit.json and health.json. Run tools/review_health_c6.py to reproduce the comparison and build snapshots.
+
+## 4.4C.7 | Offline benchmark complete, live shadow evaluation pending
+
+See docs/health-shadow.md and data/validation/perception/c7. CPU and CUDA agreed across 315 Bebop frames. New healing and threshold handling only affects shadow logs. Keep existing coaching defaults until a fresh session verifies visibility, critical readings, rapid healing, respawn, foreground pauses and gameplay overhead. Prior Seven and Shiv equipment references remain separate and unchanged.
+
+## 4.4C.7 | Live comparison reviewed | Ready for 4.4D development
+
+Session data/validation/perception/c7/live-20261221-212324-05b376. See displayed-hp.json and review.json. Provisional readings from all 575 saved crops, including the displayed total during cyan overlays. No retraining. Both readers correctly withheld all 22 hidden frames. Adjusted C45 returned 550/553 visible readings and classical 545/553. On 543 shared frames mean absolute errors were 0.564 and 1.170 percentage points. On 480 shared non-full frames the gap narrowed to 0.638 versus 0.698. Seven healing adjustments reduced mean error on those frames from 2.53 to 0.52 points.
+
+Allow 4.4D work to proceed. Keep live coaching defaults unchanged. Shadow status missed low HP on frame 229 and flagged false low on 486 and 487. Another 53 frames were borderline. Address before automatic alerts. Nine foreground skips before first capture and 25 between frames 161 and 162. The maximum recorded cycle was 102.8 ms against a 500 ms target interval. Actual game FPS and stutter were not measured.
+
+## 4.4C | Signed off 22 December 2026
+
+Accepted for tactical context. Classical remains the live reader. C45 stays in shadow. Use fresh health alongside recent damage, support and pressure for push or retreat advice. No automatic low-health calls.
+
+Replayed the 575 frames in c7/live-20261221-212324-05b376 against provisional displayed HP. See threshold-review.json in that folder. Treat 17–23% inclusive and estimates straddling that range as uncertain. Frames 229, 486 and 487 now abstain. C45 borderline readings rose from 53 to 66. It returned 32 low and 452 normal, with three visible unknowns. Classical returned 24 low, 452 normal, 69 borderline and eight visible unknowns. Both withheld all 22 hidden frames. Neither made an opposite definite call against the 20% reference on this calibration session. Independent accuracy near the threshold remains unverified.
+
+## 4.4D | In progress | Purchase decisions and visible threats
+
+Prioritize what to buy now or save for, accounting for spendable souls, existing purchases, enemy builds and team composition. Use hero abilities and play style to refine choices. Map positioning needs independent validation before it informs advice. Health is secondary tactical context.
+
+- Six Abrams frames supplied digit templates. Run tools/calibrate_souls.py and tools/evaluate_souls.py from the project root. See data/validation/perception/souls-v1.json. On sampled Shiv and Bebop frames the template reader accepted 117/126 visible balances, all exact, at 0.62 ms median. It rejected 14/14 controls. Basic Tesseract got 51/84 accepted values right at 82.82 ms median and accepted nine controls. These are single-frame results. Live requires two equal readings within 1.2 seconds and a latest frame under one second old. English 1920x1080 only.
+- Recorded Bebop balances changed a spoken Monster Rounds versus Knockdown choice from Monster Rounds at 841 to saving 703 at 97. Seven and Shiv scoreboard snapshots exercise targeted threat extraction. The tests use a mock language model. Actual spoken reasoning still needs review.
+- The experimental map reader logs repeated marker regions only. Coverage was intermittent on recorded frames at simulated 0.4 second spacing. No location claims, identities, counts or inferred rotations go to coaching.
+
+For the next live check substitute the actual hero for Infernus.
+
+```powershell
+.\.venv\Scripts\python.exe tests\run_fast_voice_b.py --microphone 1 --player-hero Infernus --inventory-profile data/perception/board-v3.json --souls --map-shadow --no-vision
+```
+
+Compare the same spoken choices before and after spending. Check a named opponent after holding Tab, repeat after a build change and verify ownership. Test focus loss and balance recovery. Compare logged marker regions against independently observed map positions. Review data/validation/fast_coaching_43b reports for fresh budget coverage, spoken recommendations and frame timing. Automatic match clock recognition and reliable enemy tracking remain open.
+
+## 4.4D | Match timing and purchase progression | Offline checks complete, live verification pending
+
+The existing --souls option now enables both readers on the English 1920x1080 HUD. The clock uses two consecutive compatible readings, clears on capture loss and supplies no time from a frame aged one second or older. Explicit phase requests take precedence. Estimated phases change at 10 and 20 minutes. These are provisional coaching cutoffs.
+
+Run tools/calibrate_clock.py to rebuild from Infernus, Abrams and Haze. Run tools/evaluate_clock.py to score every twentieth frame through frame 280 of the other three recordings. See data/validation/perception/clock-v1.json and clock-v1-samples.png. The clock accepted 40/45 single-frame samples with all accepted values exact. The two-frame rule can further reduce coverage. No live accuracy claim.
+
+Purchase plans use the local item catalogue, component chains, reported or visible inventory, phase popularity and enemy item mechanics. Existing upgrades block their components from being suggested again. A component credit is an estimate from local catalogue prices. Confirm the actual shop price before relying on it. The planner treats a direct uncovered threat as a reason to save even when another choice is affordable. Otherwise it prefers a phase upgrade within 200, 400 or 800 souls in early, mid or late game, respectively, before looking for affordable alternatives. These margins are tunable heuristics. Neither a recommendation nor a balance decrease confirms a purchase. A follow-up asking whether you can afford it now rechecks the previous planned item for up to 90 seconds.
+
+81 targeted tests passed. Two Bebop frames with simulated half-second spacing supplied 2m08s and 841 souls together. The planner selected Mystic Burst for 800 with no supplied inventory. The recorded late-game boards with simulated budgets switched from saving 400 at 2800 to buying at 3200 for the weapon damage threat. The Shiv board already contained Healbane and Decay. These offline scenarios exercise planning independently of speech recognition. Slot availability, physical shop access, live discounts and optimal timing remain unverified.
+
+Use the previous command with the actual hero. Ask whether to buy or save at different balances, compare a spoken pair, hold Tab and ask about an opponent, recheck affordability, then buy and ask what comes next. Inspect plan, live_context.match_seconds, live_context.available_souls and route.known.counter_evidence in each applicable turn. Compare the spoken answer with the actual shop, inventory and clock. The report location remains data/validation/fast_coaching_43b. Map monitoring remains observational only.

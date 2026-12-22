@@ -78,7 +78,7 @@ def grid(rows, folder):
     return grid
 
 
-def build(root, version, plan):
+def build(root, version, plan, *, reviewed_only=False):
     parent = root/"versions"
     destination = parent/identifier(version)
     if destination.exists():
@@ -102,6 +102,8 @@ def build(root, version, plan):
                 raw = root/"raw"/session
                 labels = read(root/"annotations"/(session+".json"))
                 files = sorted(raw.glob("*.webp"))
+                if reviewed_only:
+                    files = [p for p in files if p.stem in labels["frames"]]
                 if (not files or labels["session"] != session or
                         set(labels["frames"]) != {p.stem for p in files}):
                     raise ValueError(f"Missing or extra labels in {session}")
@@ -124,7 +126,7 @@ def build(root, version, plan):
                         crop = rgb.crop(region(rgb.size, labels["roi"])).resize(SIZE,Image.Resampling.LANCZOS)
                         fingerprint = dhash(rgb)
                     uid = session+"/"+frame
-                    if previous and (previous[1]^fingerprint).bit_count() <= 3:
+                    if previous and int(frame) == int(previous[0].split("/")[-1])+1 and (previous[1]^fingerprint).bit_count() <= 3:
                         near.append([previous[0],uid])
                     previous = uid,fingerprint
                     signature = (label["state"],fraction)
@@ -169,6 +171,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("version")
     parser.add_argument("plan",type=Path)
+    parser.add_argument("--reviewed-only", action="store_true", help="Build only annotated frames in partially reviewed sessions")
     args = parser.parse_args()
-    print(build(ROOT,args.version,read(args.plan)))
+    print(build(ROOT,args.version,read(args.plan),reviewed_only=args.reviewed_only))
 

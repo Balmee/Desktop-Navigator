@@ -56,7 +56,7 @@ class Conversation:
             if not name and enemy[1].split()[0].casefold().strip('?.!,')=='victa':
                 name=named('hero','Victor')
                 if name: q=text=text[:enemy.start(1)]+re.sub(r'^Victa\b',name,enemy[1],flags=re.I)
-            if not name and re.search(r'\b(?:against|counter(?:ing)?)\s+',text,re.I) and not re.match(r"(?:him|her|them|this|that|the|enemy|healing|damage|walker|guardian)\b",enemy[1],re.I):
+            if not name and re.search(r'\b(?:against|counter(?:ing)?)\s+',text,re.I) and not re.match(r"(?:him|her|them|this|that|the|enemy|healing|damage|weapon|bullet|spirit|lifesteal|control|walker|guardian)\b",enemy[1],re.I):
                 self.opponent=None; self.facts.pop('opponent_heroes',None)
                 return dict(success=True,text='Which opponent do you mean?',recommendations=[],mode='clarification',transcript=text,resolved_question=q)
             if name:
@@ -72,6 +72,8 @@ class Conversation:
         statement = re.search(
             r"(?:^|[.!?,]\s*)I(?:'ve| have)? (?:already |just )?"
             r"(have|own|got|bought|purchased|built|picked up|sold|no longer own)\s+(.+)", text, re.I)
+        if statement and budget and statement.start(2) == budget.start(1):
+            statement = None
         if statement and not re.search(r'\b(?:or|versus|vs)\b', statement[2].split('.')[0],re.I):
             standalone = statement.start()==0
             selling = statement[1].lower() in ('sold','no longer own')
@@ -115,6 +117,9 @@ class Conversation:
             q+='; how to reduce enemy healing against '+self.opponent
         if self.history:
             prev=self.history[-1]
+            if re.fullmatch(r'can i afford (?:it|that)(?: now)?[?!. ]*',text,re.I):
+                if prev.get('goal') and time.monotonic()-prev['planned_at'] < 90:
+                    q='Can I afford '+prev['goal']+' now?'
             if re.search(r"\b(?:after (?:it|that)|next item)\b",text,re.I) and prev['items']:
                 q+='; previous recommendation: '+', '.join(prev['items'])+'; ownership not confirmed; suggest a different next item conditionally'
             elif re.match(r'^what about\b',text,re.I) and enemy and name:
@@ -143,7 +148,9 @@ class Conversation:
         return dict(result,transcript=text,resolved_question=q)
     def commit(self,result):
         if result.get('success') and result.get('text'):
-            self.history.append({'question':result['transcript'],'answer':result['text'],'items':[r['name'] for r in result.get('recommendations',[])]})
+            self.history.append({'question':result['transcript'],'answer':result['text'],
+                                 'goal':result.get('plan',{}).get('name'),'planned_at':time.monotonic(),
+                                 'items':[r['name'] for r in result.get('recommendations',[])]})
 
 class LatestWorker:
     def __init__(self,conversation,deliver):
