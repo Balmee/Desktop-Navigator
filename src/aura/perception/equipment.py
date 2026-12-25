@@ -132,10 +132,16 @@ class EquipmentReader:
         self.cache = {}
         self.last = None
 
-    def observe(self, frame, tab, now, frame_id):
+    def observe(self, frame, tab, now, frame_id, view=None):
         if frame is None or list(frame.size)!=self.layout['size']:
             self.clear()
             return
+        # Do not let spectator frames confirm icons after respawn.
+        if view is not None and view not in ('player','shop'):
+            self.cache.pop(False,None)
+            if not tab:
+                self.previous = None
+                return
         if self.last is not None and now-self.last < (.14 if tab else .45):
             return
         self.last = now
@@ -182,7 +188,9 @@ class EquipmentReader:
             groups = [(role(side,hero),hero,slots) for side,hero,slots in rows]
         else:
             groups = [('self',self.player,self.layout['hud'])]
-            if self.layout.get('shop'):
+            if view=='shop' and self.layout.get('shop'):
+                groups = [('self',self.player,self.layout['shop'])]
+            elif view is None and self.layout.get('shop'):
                 # The shop shifts inventory upward. Pick one grid, never union both.
                 grids = [self.layout['hud'],self.layout['shop']]
                 scores = [[match(box,'item') for box in grid] for grid in grids]
@@ -197,10 +205,10 @@ class EquipmentReader:
                         score=score,slot=slot,frame_id=frame_id,source='tab' if tab else 'hud')
         if self.previous:
             mode,when,prior = self.previous
-            if mode==tab and now-when<=1.2:
+            if mode==(tab,view) and now-when<=1.2:
                 confirmed = [value for key,value in hits.items() if key in prior]
                 self.cache[tab] = now,confirmed
-        self.previous = tab,now,hits
+        self.previous = (tab,view),now,hits
 
     def snapshot(self, now):
         # Retain the newest player view only, while the scoreboard stays useful after release.

@@ -24,7 +24,9 @@ def item_threats(data):
         tags.append('sustain')
     if positive('BonusFireRate') or positive('BaseAttackDamagePercent') or 'gain fire rate' in desc:
         tags.append('weapon damage')
-    if re.search(r'deal(?:s|ing)? .{0,25}spirit damage|spirit amp',desc):
+    # A trigger condition ("when you deal spirit damage") isn't a damage source.
+    effect = re.sub(r'\b(?:when|after|if|whenever) you deal .{0,25}?spirit damage\b','',desc)
+    if re.search(r'deal(?:s|ing)? .{0,25}spirit damage|spirit amp',effect):
         tags.append('spirit damage')
     if re.search(r'apply a stun|build up to a silence|immobilize an enemy',desc):
         tags.append('control')
@@ -34,6 +36,8 @@ def item_threats(data):
 def observed_threats(question,known,resolver,item_data):
     targets=[e.name for e,_ in resolver.rows['hero'] if re.search(r'(?<!\w)'+re.escape(e.name)+r'(?!\w)',question,re.I) and e.name!=known.get('player_hero')]
     enemies = known.get('visible_equipment',{}).get('enemy',{})
+    if re.search(r'counter (?:the )?enemy team',question,re.I):
+        targets = list(enemies)
     targets=targets or list(known.get('opponent_heroes',()))
     if not targets:
         targets = list(enemies)
@@ -67,10 +71,12 @@ def matchup_candidates(question,known,retriever,resolver,item_data=None,*,planni
     direct = []
     ranked=[]; owned={x.casefold() for x in known.get('owned_items',())}
     if wanted:
+        from .purchase_plan import catalogue, quote
+        shop = catalogue(retriever)
         with retriever._connect() as c:
             rows=c.execute('SELECT id,name,class_name,cost,raw_json FROM items WHERE shop_eligible=1').fetchall()
         for row in rows:
-            if not planning and known.get('available_souls') is not None and (row['cost'] is None or row['cost']>known['available_souls']): continue
+            if not planning and known.get('available_souls') is not None and (row['name'] not in shop or quote(shop,row['name'],set(known.get('owned_items',())))[0]>known['available_souls']): continue
             e=retriever._evidence(row,'item',1.0,'matchup_mechanics')
             if e.name.casefold() in owned: continue
             d=compact_evidence(e)['data']; desc=json.dumps(d.get('description',{})).casefold()

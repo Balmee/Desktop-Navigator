@@ -75,7 +75,13 @@ class SoulsReader:
             return None
         value = self.read(image)
         previous = self.previous
-        self.previous = (value,now) if value is not None else None
+        # An intervening unreadable frame cannot authorize a purchase. Require a
+        # fresh positive match before reusing the previous sample for confirmation.
+        if value is None:
+            if not previous or not 0 < now-previous[1] <= .35:
+                self.clear()
+            return None
+        self.previous = (value,now)
         if previous and previous[0]==value and 0 < now-previous[1] <= 1.2:
             return value
         return None

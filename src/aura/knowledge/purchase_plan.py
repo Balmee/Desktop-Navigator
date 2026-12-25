@@ -53,7 +53,7 @@ def plan_purchase(coach,question,route,choices):
     text = question.split(';')[0]
     timing = bool(re.search(r'\bsave\b|\bupgrade\b|\bcan i afford\b|\bbuy now\b',text,re.I))
     if budget is None:
-        if timing:
+        if timing and not choices:
             return dict(success=True,mode='clarification',route=route,recommendations=[],
                         text='How many spendable souls do you have now?')
         return None
@@ -92,6 +92,11 @@ def plan_purchase(coach,question,route,choices):
             known['counter_evidence'] = dict_known['counter_evidence']
         hits = {e.name:tags for e,tags in ranked}
         covered = {tag for n in owned for tag in hits.get(n,())}
+        if not options and not priorities and ranked and not observed and not any(
+                quote(shop,n,owned)[0] <= budget for n in hits if n in shop and n not in blocked):
+            # No affordable counter yet. Prefer resistance to damage described in the kit.
+            priorities = [tag for tag in ('spirit damage','weapon damage','control','mobility','sustain')
+                          if any(tag in tags for tags in hits.values())]
         if not options and not priorities and (not timing or not popular):
             return None
     elif goals(text) and not options:

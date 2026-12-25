@@ -16,7 +16,7 @@ from aura.voice.conversation import Conversation
 from aura.voice.turn_manager import TurnManager, summarize
 
 def main():
-    print("AURA Release 4.3B | LIVE coaching", flush=True)
+    print("AURA Release 4.4E.4 | LIVE coaching", flush=True)
     from aura.live.session import LiveSession
     from aura.live.speech_gate import reject_reason
     from aura.voice.speech_transcription import SpeechTranscriptionConfig
@@ -31,10 +31,14 @@ def main():
     equipment = None
     if a.inventory or a.inventory_profile:
         from aura.perception.equipment import EquipmentReader
-        hero = next((e.name for e,_ in coach.router.resolver.rows['hero']
-                     if e.name.casefold()==(a.player_hero or '').casefold()),None)
-        if not hero or a.no_capture:
-            p.error('Inventory requires game capture and a valid --player-hero')
+        if a.no_capture:
+            p.error('Inventory requires game capture. Remove --no-capture.')
+        requested = (a.player_hero or '').strip().casefold()
+        heroes = {e.name.casefold(): e.name for e,_ in coach.router.resolver.rows['hero']}
+        hero = heroes.get(requested) or heroes.get('the ' + requested)
+        if not hero:
+            p.error(f'Unknown or missing --player-hero {a.player_hero!r}. Use a hero name such as "The Doorman".')
+        a.player_hero = hero
         equipment = EquipmentReader(hero,a.inventory_profile)
         print('Experimental inventory enabled. Tab rows:',len(equipment.layout['board']))
     if not a.no_warmup:
@@ -57,7 +61,9 @@ def main():
         listener=PushToTalkListener(SpeechListenerConfig(device=a.microphone)); transcriber=SpeechTranscriber(SpeechTranscriptionConfig(initial_prompt=DOMAIN_PROMPT,model_path=a.whisper_model,cpu_threads=a.cpu_threads))
         print("Loaded Whisper:", Path(transcriber.config.model_path).resolve(), flush=True)
     live=LiveSession(a.hz,a.vision_interval,False); conv.live=live; rejected=[]; recent=['',0.]
-    live.equipment = equipment
+    if equipment:
+        from aura.knowledge.purchase_plan import catalogue
+        live.enable_equipment(equipment,catalogue(coach.router.retriever))
     if a.map_shadow:
         if a.no_capture:
             p.error('--map-shadow requires Deadlock capture')
@@ -180,6 +186,9 @@ def main():
                 if not ready:
                     continue
                 req,row,draft = ready
+                if row.get('mode')=='silent':
+                    worker.finish(req,draft,'silent')
+                    continue
                 print('AURA:',row.get('text') or row.get('error'),flush=True)
                 if speaker:
                     playback=threading.Thread(target=play,args=ready,daemon=True)
@@ -196,5 +205,5 @@ def main():
         if playback:playback.join(timeout=2)
         if not a.no_capture:
             live.close()
-        path=Path('data/validation/fast_coaching_43b')/datetime.now().strftime('%Y%m%d-%H%M%S')/'report.json';path.parent.mkdir(parents=True,exist_ok=True);path.write_text(json.dumps({'release':'4.3B.3','summary':summarize(reports),'input_mode':'text' if a.text else 'hold_h','capture_enabled':not a.no_capture,'whisper_model':None if a.text else str(Path(transcriber.config.model_path).resolve()),'warmup':warmup,'turns':reports,'rejected_speech':rejected,'audio_drops':audio_drops,'listener_status':listener.get_status() if listener else None,'live':live.report()},indent=2,default=str),encoding='utf-8');print(path)
+        path=Path('data/validation/fast_coaching_43b')/datetime.now().strftime('%Y%m%d-%H%M%S')/'report.json';path.parent.mkdir(parents=True,exist_ok=True);path.write_text(json.dumps({'release':'4.4E.4','summary':summarize(reports),'input_mode':'text' if a.text else 'hold_h','capture_enabled':not a.no_capture,'whisper_model':None if a.text else str(Path(transcriber.config.model_path).resolve()),'warmup':warmup,'turns':reports,'rejected_speech':rejected,'audio_drops':audio_drops,'listener_status':listener.get_status() if listener else None,'live':live.report()},indent=2,default=str),encoding='utf-8');print(path)
 if __name__=='__main__':main()

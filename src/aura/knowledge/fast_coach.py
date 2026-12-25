@@ -3,7 +3,7 @@ import json,re,time
 from .grounded_knowledge import compact_evidence
 from .retrieval import normalise
 from .shopping import selection, equipment
-from .purchase_plan import phase_for, plan_purchase
+from .purchase_plan import phase_for, plan_purchase, catalogue, components, quote
 from functools import lru_cache
 from .mechanics_ranker import goals
 from .matchup import matchup_candidates, observed_threats
@@ -35,12 +35,15 @@ class FastCoach:
         return dict(result,total_ms=(time.perf_counter()-start)*1000,patch_verified=False)
     def _ask(self,q,snapshot,live=None):
         started=time.perf_counter()
+        if re.search(r'\binfernus\b',q,re.I) and re.search(r'\b(fire damage|burn(?:ing)?|afterburn|flame dash)\b',q,re.I):
+            q = 'How do I counter spirit damage from Infernus?' if not re.search(r'\bor\b',q,re.I) else q + ' against spirit damage'
         route=self.router.route(q,snapshot); routed_at=time.perf_counter(); known=route['known']; intents=route['intents']; primary=intents[0]
         if route['disposition'] in ('clarify','out_of_domain'):
             return dict(success=True,text='Which Deadlock situation are you referring to?' if route['disposition']=='clarify' else 'I can help with Deadlock gameplay.',route=route,recommendations=[])
         build=primary in ('build','counter_build'); tactical=primary in ('emergency_survival','engagement','disengagement')
         shop_question = re.sub(r'\s+or save(?: up)?[?.! ]*$', '', q, flags=re.I)
         shop_question = re.sub(r'\s+(?:now )?or save (?:up )?for ', ' or ', shop_question, flags=re.I)
+        shop_question = re.sub(r'\s+next[?!. ]*$','',shop_question,flags=re.I)
         choices = None if tactical else selection(shop_question, self.router.resolver)
         if choices is not None:
             if len(choices) < 2:
@@ -85,6 +88,17 @@ class FastCoach:
             if live and live.get('available') and type(live.get('match_seconds')) is int:
                 known['match_seconds'] = live['match_seconds']
                 known.setdefault('phase',phase_for(live['match_seconds']))
+            if live and live.get('available') and live.get('recent_phase'):
+                known.setdefault('phase',live['recent_phase'])
+            if re.search(r'counter (?:the )?enemy team',q,re.I) and not known.get('visible_equipment',{}).get('enemy'):
+                return dict(success=True,mode='clarification',route=route,recommendations=[],
+                            text='Hold Tab briefly so I can check enemy items, or name a specific threat.')
+            if re.search(r'\bfly(?:ing)?\b',q,re.I) and re.search(r'not (?:really )?bothering|not (?:a |much of a )?threat',q,re.I):
+                return dict(success=True,mode='hold',route=route,recommendations=[],
+                            text='Hold off on an anti-air purchase while the flyer is not threatening you.')
+            if budget is None and not choices and re.search(r'\b(?:on this screen|in (?:the|this) shop|these shop options)\b',q,re.I):
+                return dict(success=True,mode='clarification',route=route,recommendations=[],
+                            text='I cannot verify the shop options. Tell me the item names and your spendable souls.')
             plan = plan_purchase(self,q,route,choices)
             if plan:
                 return plan
@@ -97,10 +111,17 @@ class FastCoach:
             alias=f'E{len(records)+1}'; row=dict(record,ref=alias)
             if len(json.dumps(records+[row],ensure_ascii=False).encode())>6500: return None
             seen.add(key); records.append(row); return alias
+        shop = catalogue(self.router.retriever) if build else {}
+        inventory = set(known.get('owned_items',()))
+        for parent in inventory:
+            owned.update(normalise(part) for part in components(shop,parent))
         deferred = []
         def item(e):
             r=compact_evidence(e); d=r['data'].get('item',r['data']); cost=d.get('cost'); name=r['name']
             if type(cost) is not int or cost<0 or normalise(name) in owned or any(normalise(x['name'])==normalise(name) for x in candidates.values()): return
+            if name not in shop: return
+            cost,parts = quote(shop,name,inventory)
+            d = dict(d,cost=cost)
             if budget is not None and cost > budget:
                 deferred.append((cost,name))
                 return
@@ -128,13 +149,17 @@ class FastCoach:
                     for candidate in candidates.values():
                         if candidate['name']==e.name: candidate['counter_goals']=hit
             elif goals(query):
-                for e in self.ranker.search(query,maximum_cost=budget,limit=6).evidence: item(e)
+                for e in self.ranker.search(query,maximum_cost=None,limit=12).evidence: item(e)
             elif re.search(r'\bspirit (?:damage|resist\w*)\b',q,re.I):
                 for e in retriever.search_items(query='spirit resist',maximum_cost=budget,limit=3).evidence: item(e)
             elif known.get('player_hero'):
                 for phase in ([known['phase']] if 'phase' in known else ['early_game','mid_game','late_game']):
-                    for e in retriever.get_popular_items(known['player_hero'],phase,maximum_cost=budget,limit=3).evidence: item(e)
+                    for e in retriever.get_popular_items(known['player_hero'],phase,maximum_cost=None,limit=12).evidence: item(e)
             if not candidates: warnings.append('No eligible grounded purchase candidates; no item recommendation permitted.')
+        kit_question = bool(re.search(r'\b(?:ability|abilities|unlock|synergi[sz]e|my doors?|my ult|call bell|doorway|luggage cart)\b',q,re.I))
+        if not build and re.search(r"\b(?:i (?:am |have |just |have just )?(?:dead|died)|i['’](?:m dead|ve just died))\b",q,re.I):
+            return dict(success=True,mode='respawn',route=route,recommendations=[],
+                        text='While dead, ping the threat, check the enemy builds on Tab and plan your next purchase.')
         if not tactical and not build:
             for r in route['mechanical']:
                 entity=r.get('entity')
@@ -157,9 +182,9 @@ class FastCoach:
                         ability = compact_evidence(e)['data']['ability']
                         add(dict(evidence_id=e.evidence_id, name=e.name, entity_type='enemy_threat',
                                  data=dict(enemy=entity['name'], effect=ability.get('description',{}).get('desc','')[:200])))
-                elif kind=='hero' and not build:
+                elif kind=='hero' and kit_question and entity['name']==known.get('player_hero'):
                     for e in retriever.get_abilities(ident).evidence: add(compact_evidence(e))
-            if known.get('player_hero') and not build and primary != 'mechanical_information':
+            if kit_question and known.get('player_hero') and primary != 'mechanical_information':
                 for e in retriever.get_abilities(known['player_hero']).evidence: add(compact_evidence(e))
             strategy=list(route['strategic'])
             if 'economy' in intents and primary!='economy': strategy+=self.router.strategy.search('Deadlock farming souls lane waves neutral camps',limit=3)['records']
@@ -173,6 +198,10 @@ class FastCoach:
                 add({'evidence_id':'strategy:'+str(r['id']),'entity_type':'strategy','name':r.get('subject','Strategy'),'data':{k:r[k] for k in ('text','conditions','source_url') if k in r},'patch_verified':False})
         refs=[r['ref'] for r in records]; words=12 if tactical else 22
         mode='build' if build else 'tactical' if tactical else 'mechanical' if primary=='mechanical_information' else 'strategic'
+        if choices and budget is None and any(components(shop,v['name']) & inventory for v in candidates.values()):
+            prices = ', '.join(f"{v['name']} {v['cost']}" for v in candidates.values())
+            return dict(success=True,mode='upgrade_quote',route=route,evidence=records,recommendations=[],
+                        text=f'Estimated souls after upgrades, {prices}. How many souls can you spend?')
         if choices and len(candidates)==1:
             rec=next(iter(candidates.values()))
             text=f"Of those, consider {rec['name']} ({rec['cost']} souls)."
@@ -221,6 +250,10 @@ class FastCoach:
             effects = known.get('equipment_effects',{})
             prompt_known['equipment_effects'] = {n:effects[n] for n in list(dict.fromkeys(relevant))[:6] if n in effects}
             prompt+=' Prioritize recent enemy item evidence and the requested threat. Use hero abilities as secondary context. Treat observed items as partial. Respect the spendable budget.'
+        if mode=='strategic' and not kit_question:
+            prompt += ' Answer the specific decision in the question. Give a condition for choosing between alternatives. Do not suggest casting abilities. Use at most 18 words.'
+        elif kit_question and not build and known.get('player_hero'):
+            prompt += ' Only recommend casting abilities owned by the player. Never claim a cooldown is ready.'
         payload=dict(opponent_abilities=[dict(owner=a['owner'],name=a['name'],description=str(a['description'])[:180]) for a in matchup[:6]],situation=situ,question=q,intents=intents,known=prompt_known,missing=route['missing'],maximum_words=words,mechanics_constraints=constraints,evidence=records,purchase_candidates=candidates)
         if live is not None:
             payload['live_observation']={k:v for k,v in live.items() if k in ('available','health_fraction','health_age_seconds')}
@@ -286,6 +319,11 @@ class FastCoach:
                             re.search(r'heal|sustain', advice, re.I) and 'sustain' not in rec.get('counter_goals',[])
                             and not re.search(r'heal|sustain',desc,re.I)):
                         advice = re.sub(r'\s+\.', '.', desc.split('. ')[0]).rstrip('.') + '.' if desc else ''
+                    if budget is None and desc:
+                        # A missing balance often means the shop obscured the HUD.
+                        # Keep conditional suggestions tied to the catalogue effect.
+                        first = re.sub(r'\s+\.', '.', desc).split('. ')[0].rstrip('.')
+                        advice = first+'.' if len(first.split()) <= 24 else ''
                     advice=advice[:1].upper()+advice[1:]
                     text=f"Consider {rec['name']} ({rec['cost']} souls). "+advice
                     text=text.strip()
@@ -300,7 +338,8 @@ class FastCoach:
                 if str(exc).startswith('Unowned ability activation:'):
                     name = str(exc).split(': ', 1)[1]
                     owners = [owner for entity,_ in self.router.resolver.rows['ability'] if entity.name==name
-                              for _,owner in entity.owners if owner in known.get('opponent_heroes', ())]
+                              for _,owner in entity.owners if owner in known.get('opponent_heroes', ()) or
+                              re.search(r'(?<!\w)'+re.escape(owner)+r'(?!\w)',q,re.I)]
                     if len(set(owners)) == 1:
                         return dict(success=True, mode='ownership_recovery', attempts=attempts, route=route,
                                     text=f"{name} belongs to {owners[0]}. Do you want an item to counter it?",
