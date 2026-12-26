@@ -142,8 +142,13 @@ class EquipmentReader:
             if not tab:
                 self.previous = None
                 return
-        if self.last is not None and now-self.last < (.14 if tab else .45):
+        # Sample the first frame of a changed view immediately. Still require
+        # a second, matching sample before publishing anything from that view.
+        same_view = self.previous is not None and self.previous[0]==(tab,view)
+        if same_view and self.last is not None and now-self.last < (.14 if tab else .45):
             return
+        if not same_view and not tab:
+            self.cache.pop(False,None)
         self.last = now
 
         matches = None

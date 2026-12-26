@@ -116,6 +116,8 @@ class TurnManager:
                 draft.commit(row)
                 self.conv.facts, self.conv.opponent = draft.facts, draft.opponent
                 self.conv.history = draft.history
+                if hasattr(draft,'sales'):
+                    self.conv.sales = draft.sales
             row.update(outcome=outcome, ended_at=self.clock())
             self.current = None
 

@@ -7,6 +7,7 @@ from aura.knowledge.tactical_context import situation
 class Conversation:
     def __init__(self, coach, hero=None):
         self.live=None; self.coach=coach; self.session=uuid.uuid4().hex; self.facts={}; self.history=deque(maxlen=6); self.opponent=None; self.phase=None
+        self.sales = {}
         if hero: self.set_fact('player_hero',hero)
     def set_fact(self,k,v):
         f=ContextFact(k,v,Source.USER,time.monotonic(),self.session,1,uuid.uuid4().hex)
@@ -24,6 +25,15 @@ class Conversation:
             (r'^watch the lead by to counter\b','What should I buy to counter'),
             (r'\bcounter (?:buy|by) (?:the )?enemy team\b','counter the enemy team'),
             (r'\bor save and get\b','now or save for')]:
+            text = re.sub(pattern,replacement,text,flags=re.I)
+        for pattern,replacement in [
+            (r'\bviper\b','Vyper'), (r'\b(?:bhaba|barber)\b','Baba'),
+            (r'\bcall bill\b','Call Bell'), (r'\bmr\.? burst\b','Mystic Burst'),
+            (r'\bslurin hex\b','Slowing Hex'), (r'\bgrey.s helen\b','Grey Talon'),
+            (r'\brap king\b','Rat King'), (r'\bwatch that bye\b','What should I buy'),
+            (r'\b(?:schleidby|should i)\s+counter[ -]buy in\b','How do I counter'),
+            (r'\bcounter[ -]buy (?:or buy in general|the enemy team)\b','counter the enemy team'),
+            (r'\bcounter[ -]buy\b','counter'), (r'\bwhat (?:is|should) my first purchase be\b','What should I buy first')]:
             text = re.sub(pattern,replacement,text,flags=re.I)
         # Only repair "count" before an exact hero, or the observed flying phrase.
         heroes = {e.name.casefold(): e.name for e, _ in self.coach.router.resolver.rows['hero']}
@@ -44,6 +54,21 @@ class Conversation:
     def ask(self, text):
         return dict(self._answer(text), raw_transcript=text)
 
+    def _view(self,snapshot):
+        snap,view,epoch = self.live.context(snapshot)
+        if not self.sales:
+            return snap,view,epoch
+        # A reported sale overrides older observations. A later fresh confirmation
+        # can establish that the item was bought again.
+        now = time.monotonic()
+        def current(name,age):
+            return name not in self.sales or now-age > self.sales[name]+4
+        info = view.get('inventory',{})
+        prior = {n:age for n,age in info.get('previous_items',{}).items() if current(n,age)}
+        rows = [r for r in view.get('equipment',[]) if r['role']!='self' or
+                current(r['item'],r['age_seconds'])]
+        return snap,dict(view,equipment=rows,inventory=dict(info,previous_items=prior)),epoch
+
     def _answer(self,text):
         text=self.prepare(text); q=text
         if re.search(r"\b(?:don['’]t|do not) say anything\b",text,re.I):
@@ -51,10 +76,43 @@ class Conversation:
         resolver=self.coach.router.resolver
         def named(kind, phrase):
             return next((e.name for e,_ in sorted(resolver.rows[kind],key=lambda x:-len(x[0].name)) if re.match(re.escape(e.name)+r"(?!\w)",phrase,re.I)),None)
+        prev = self.history[-1] if self.history else {}
+        if prev and time.monotonic()-prev.get('planned_at',0)<90:
+            reply = text.strip(' .?!').lower()
+            target = prev.get('counter_target')
+            if re.fullmatch(r"everyone,? (?:who )?i(?:'m| am) against(?: right now)?",reply):
+                q=text='What should I buy to counter the enemy team?'
+            if prev.get('component') and reply in ('yes','yeah','yes i do','no','no i sold it'):
+                component = prev['component']
+                if named('item',component)==component:
+                    q=text=('I sold ' if reply.startswith('no') else 'I own ')+component+'. '+prev['question']
+            if prev.get('ask_enemy') or 'counter' in prev.get('question','').casefold():
+                mentioned = named('hero',text)
+                if mentioned and reply==mentioned.casefold():
+                    q=text=f'What should I buy to counter {mentioned}?'
+                elif re.match(r'^(?:everyone|the enemy team|their whole team)\b',reply):
+                    q=text='What should I buy to counter the enemy team?'
+            if target and reply in ('weapon','bullet','spirit','weapon damage','bullet damage','spirit damage'):
+                q=text=f'What should I buy to counter {target} {reply.split()[0]} damage?'
+            elif target and reply in ('yes','yes please','please','sure','yeah','go on'):
+                q=text=f'What should I buy to counter {target} '+(prev.get('counter_ability') or '')+'?'
+            elif prev.get('goal') and re.search(r'what did you say (?:it|i) should (?:be|buy)',text,re.I):
+                q=text='Should I buy '+prev['goal']+' now?'
+            elif prev.get('items') and prev.get('goal') and re.fullmatch(r"i(?:'ve| have)? (?:already )?bought (?:that|it)[.!? ]*",text,re.I):
+                q=text='I bought '+prev['goal']+'.'
+        if re.fullmatch(r"i(?:'ve| have)? (?:already )?bought (?:that|it)[.!? ]*",text,re.I):
+            return dict(success=True,text='Which item did you buy?',mode='clarification',
+                        transcript=text,resolved_question=q,recommendations=[])
         hero=re.search(r"\b(?:I am playing(?: as)?|I'm playing(?: as)?|my hero is)\s+(.+)",text,re.I)
         if hero:
             name=named('hero',hero[1])
-            if name: self.set_fact('player_hero',name)
+            if name:
+                if self.facts.get('player_hero') and self.facts['player_hero'].value!=name:
+                    self.facts.clear()
+                    self.sales = {}
+                    self.history.clear()
+                    self.opponent = None
+                self.set_fact('player_hero',name)
         if hero and name and re.fullmatch(r"(?:I am playing(?: as)?|I'm playing(?: as)?|my hero is)\s+"+re.escape(name)+r"(?: now)?[.!?]*",text,re.I):
             return dict(success=True,text="You're playing "+name+".",recommendations=[],mode='identity_update',transcript=text,resolved_question=q)
         player = self.facts.get('player_hero')
@@ -79,6 +137,11 @@ class Conversation:
         if re.search(r'counter by .+,',text,re.I):
             return dict(success=True,text='Which one opponent or damage type should I prioritise?',
                         mode='clarification',recommendations=[],transcript=text,resolved_question=q)
+        if re.search(r'\b(?:damage|dying|hits?) from\b',text,re.I) and re.search(r'\bbuy\b',text,re.I):
+            damage = re.search(r'\bfrom (.+)',text,re.I)
+            target = named('hero',damage[1]) if damage else None
+            if target:
+                q += '; counter '+target
         enemy=re.search(r"\b(?:fighting|against|facing|counter(?:ing)?|fight|stop|what about)\s+(.+)",text,re.I)
         if enemy:
             name=named('hero',enemy[1])
@@ -111,10 +174,14 @@ class Conversation:
                 if not item:
                     break
                 standalone = standalone and part.rstrip('.! ').casefold()==item.casefold()
+                self.sales = self.sales.copy()
                 if selling:
+                    self.sales[item] = time.monotonic()
                     items = tuple(x for x in items if x != item)
-                elif item not in items:
-                    items = (*items, item)
+                else:
+                    self.sales.pop(item,None)
+                    if item not in items:
+                        items = (*items, item)
                 self.set_fact('owned_items', items)
             else:
                 if standalone:
@@ -132,18 +199,25 @@ class Conversation:
             r"(?: right now| so far)?[.!? ]*$",text,re.I)
         if re.search(r"\bwhat I(?:'ve| have) already bought\b",text,re.I):
             inventory_query = True
+        if re.search(r"\b(?:see|read|list|show|tell me) (?:my (?:items|purchases|inventory|build)|what I(?:'ve| have)? (?:already )?(?:bought|purchased))\b",text,re.I):
+            inventory_query = True
         if inventory_query:
             from aura.knowledge.shopping import equipment
             visible = []
+            view,epoch = {},None
             if self.live and 'player_hero' in self.facts:
                 snap=ContextSnapshot(self.session,1,time.monotonic(),tuple(self.facts.values()))
-                _,view,epoch=self.live.context(snap)
+                _,view,epoch=self._view(snap)
                 player=self.facts['player_hero'].value
                 visible=equipment(view,resolver,player).get('self',{}).get(player,[])
             answer = ("You've told me about " + ', '.join(items) + ". " if items else "")
             if visible:
                 answer += "I can see " + ', '.join(visible) + ". "
-            return dict(success=True, visible_items=visible, text=answer+"I can't verify your full inventory.",
+            info = view.get('inventory',{})
+            missing = sorted(set(info.get('previous_items',{}))-set(visible)-set(items)) if info.get('player')==player else []
+            if missing:
+                answer += 'Previously seen, '+', '.join(missing)+'. '
+            return dict(success=True, live_context=view,live_epoch=epoch,visible_items=visible, text=answer+"I can't verify your full inventory.",
                         mode='inventory_status', reported_items=items, recommendations=[],
                         transcript=text, resolved_question=q)
         if re.fullmatch(r'can you hear me[.? !]*', text, re.I):
@@ -163,8 +237,8 @@ class Conversation:
             if re.fullmatch(r'can i afford (?:it|that)(?: now)?[?!. ]*',text,re.I):
                 if prev.get('goal') and time.monotonic()-prev['planned_at'] < 90:
                     q='Can I afford '+prev['goal']+' now?'
-            if re.search(r"\b(?:after (?:it|that)|next item)\b",text,re.I) and prev['items']:
-                q+='; previous recommendation: '+', '.join(prev['items'])+'; ownership not confirmed; suggest a different next item conditionally'
+            if re.search(r"\b(?:after (?:it|that)|next item)\b",text,re.I) and time.monotonic()-prev.get('planned_at',0)<90 and (prev['items'] or prev.get('goal')):
+                q+='; previous recommendation: '+', '.join(prev['items'] or [prev['goal']])+'; ownership not confirmed; suggest a different next item conditionally'
             elif re.match(r'^what about\b',text,re.I) and enemy and name:
                 q='How do I counter '+name+'?' if re.search(r'counter|buy',prev['question'],re.I) else text
         phase=re.search(r"\b(early|mid|late)[ -]?game\b",text,re.I)
@@ -179,12 +253,26 @@ class Conversation:
             self.set_fact('player_hero',self.facts['player_hero'].value)
         snap=ContextSnapshot(self.session,1,time.monotonic(),tuple(self.facts.values()))
         if self.live:
-            snap,live,epoch=self.live.context(snap)
-            if re.search(r"\b(?:enemy teams? line ?up|what the enemy team and my team have bought)\b",text,re.I):
+            snap,live,epoch=self._view(snap)
+            inspect = re.search(r"\b(?:what (?:items? )?(?:has|did|does)|show me|can you see what|what is)\s+(.+?)\s+(?:already )?(?:have|buy|bought|purchased|building|using)\b",text,re.I)
+            inspect_hero = named('hero',inspect[1]) if inspect else None
+            if inspect_hero:
+                from aura.knowledge.shopping import equipment
+                board = equipment(live,resolver,player.value if player else None)
+                names = next((side[inspect_hero] for side in board.values() if inspect_hero in side),[])
+                answer = (f'I last saw {inspect_hero} with '+', '.join(names)+'.' if names else
+                          f'Hold Tab briefly so I can check {inspect_hero}.')
+                result = dict(success=True,mode='board_status',text=answer,visible_equipment=board,recommendations=[])
+            elif re.search(r"\b(?:enemy team['s]* line ?up|what (?:the enemy team and my team|everyone|everybody|my team|the enemy team|they|my teammates|the enemies) (?:has |have )?(?:bought|purchased)|(?:show|list|read|see) (?:the )?(?:tab |enemy |team )?(?:scoreboard|team builds|enemy items))\b",text,re.I):
                 from aura.knowledge.shopping import equipment
                 board=equipment(live,resolver,player.value if player else None)
                 lines=[]
-                for side in ('enemy','ally'):
+                sides = ('enemy','ally')
+                if re.search(r'enemy team',text,re.I) and not re.search(r'my team|allies',text,re.I):
+                    sides = ('enemy',)
+                elif re.search(r'my team',text,re.I) and 'enemy' not in text.lower():
+                    sides = ('ally',)
+                for side in sides:
                     group=board.get(side,{})
                     if group:
                         examples=[hero+' '+', '.join(items[:2]) for hero,items in list(group.items())[:2]]
@@ -208,8 +296,12 @@ class Conversation:
     def commit(self,result):
         if result.get('success') and result.get('text'):
             self.history.append({'question':result['transcript'],'answer':result['text'],
+                                 'ask_enemy':result.get('mode')=='clarification' and 'opponent' in result['text'].lower(),
+                                 'component':result.get('component'),
+                                 'counter_target':result.get('counter_target'),
+                                 'counter_ability':result.get('counter_ability'),
                                  'purchase_question':result['transcript'] if result.get('plan') else None,
-                                 'pending':result['transcript'] if result.get('mode') in ('clarification','upgrade_quote') and
+                                 'pending':result['transcript'] if result.get('mode') in ('clarification','upgrade_quote','item_quote') and
                                  re.search('spendable souls|early, mid|souls can you spend',result['text'],re.I) else None,
                                  'goal':result.get('plan',{}).get('name'),'planned_at':time.monotonic(),
                                  'items':[r['name'] for r in result.get('recommendations',[])]})

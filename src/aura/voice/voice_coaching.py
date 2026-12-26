@@ -1,7 +1,7 @@
 """Half-duplex, explicitly started voice coaching. No live screen claims."""
 import time
 
-DOMAIN_PROMPT = ('A conversation about the video game Deadlock. Heroes include Infernus, Abrams, Seven, Haze, Wraith, The Doorman and Vindicta. Items include Superior Cooldown, Transcendent Cooldown, Mystic Reverb, Greater Expansion, Healbane, Mystic Burst, Extended Magazine and Spirit Lifesteal. Gameplay terminology includes souls, laning, farming, cooldowns and objectives.')
+DOMAIN_PROMPT = ('A conversation about the video game Deadlock. Heroes include Infernus, Abrams, Seven, Haze, Wraith, The Doorman, Ivy, Baba, Solomon, Vyper and Vindicta. Items include Superior Cooldown, Transcendent Cooldown, Mystic Reverb, Greater Expansion, Boundless Spirit, Mystic Expansion, Healbane, Mystic Burst, Extended Magazine and Spirit Lifesteal. Gameplay terminology includes souls, laning, farming, cooldowns and objectives.')
 
 class VoiceCoachingSession:
     def __init__(self, listener, transcriber, engine, speaker, *, cooldown=0.5, context=None, emit=print):

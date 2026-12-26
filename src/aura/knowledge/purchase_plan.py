@@ -52,34 +52,72 @@ def plan_purchase(coach,question,route,choices):
     budget = known.get('available_souls')
     text = question.split(';')[0]
     timing = bool(re.search(r'\bsave\b|\bupgrade\b|\bcan i afford\b|\bbuy now\b',text,re.I))
-    if budget is None:
-        if timing and not choices:
-            return dict(success=True,mode='clarification',route=route,recommendations=[],
-                        text='How many spendable souls do you have now?')
-        return None
     retriever = coach.router.retriever
     shop = catalogue(retriever)
     owned = set(known.get('owned_items',()))
-    blocked = set(owned)
-    for name in owned:
+    blocked = owned | set(known.get('previous_items',()))
+    for name in tuple(blocked):
         blocked.update(components(shop,name))
+    after = None
     if '; previous recommendation: ' in question:
-        blocked.update(question.split('; previous recommendation: ')[1].split(';')[0].split(', '))
+        after = question.split('; previous recommendation: ')[1].split(';')[0].split(', ')[0]
+        blocked.add(after)
     phase = known.get('phase')
     hero = known.get('player_hero')
     popular = []
-    if hero and phase:
+    if hero and phase and (budget is not None or after):
         popular = [e.name for e in retriever.get_popular_items(hero,phase,limit=15).evidence]
     options = [e.name for e in choices] if choices else []
     if not options:
         options = [name for name in shop if re.search(
-            r'\b(?:buy|afford|upgrade to|save (?:up )?for) (?:an? )?'+re.escape(name)+r'\b',text,re.I)]
+            r'\b(?:buy|purchase|afford|upgrade to|save (?:up )?for) (?:an? )?'+re.escape(name)+r'\b',text,re.I)]
         if not options and re.search(r'\bcan i afford\b',text,re.I):
             return dict(success=True,mode='clarification',route=route,recommendations=[],
                         text='Which shop item should I check?')
         if not options and re.search(r'\bsave (?:up )?for [a-z]',text,re.I) and not re.search(r'\b(?:what|which)\b',text,re.I):
             return dict(success=True,mode='clarification',route=route,recommendations=[],
                         text='Which shop item do you want to save for?')
+    if (not options and not after and hero=='The Doorman' and
+            re.search(r'\bcall bell\b',text,re.I) and re.search(r'\b(?:maximize|maximise|often|more|cooldown)\b',text,re.I)):
+        options = [n for n in ('Compress Cooldown','Superior Cooldown','Transcendent Cooldown')
+                   if n in shop and n not in blocked and 'CooldownReduction' in coach._item_data(n).get('properties',{})][:1]
+    if after and after in shop and after not in owned and not options:
+        next_item = next((n for n in popular if n in shop and n not in blocked and n not in components(shop,after)),None)
+        answer = f'After {after}, check your remaining souls.'
+        if next_item:
+            answer = f'After {after}, consider {next_item} if it fits your remaining budget.'
+        return dict(success=True,mode='conditional_next',route=route,recommendations=[],text=answer)
+    if options and not choices and len(options)==1:
+        named = options[0]
+        if named in blocked:
+            if named in owned:
+                answer = f'You already have {named}.'
+            elif any(named in components(shop,n) for n in owned):
+                answer = f'You already have an upgrade of {named}.'
+            else:
+                answer = f'I saw {named} earlier. Do you still have it?'
+            return dict(success=True,mode='selection_unavailable',route=route,recommendations=[],text=answer)
+        recent = set(known.get('previous_items',()))
+        if (components(shop,named) & recent) - owned:
+            possible,parts = quote(shop,named,owned | recent)
+            missing = set(parts)-owned
+            if missing:
+                condition = ' and '.join(sorted(missing))
+                return dict(success=True,mode='component_check',component=condition,route=route,recommendations=[],
+                            text=f'{named} would cost about {possible} souls if you still have {condition}. Can you confirm the component?')
+        if budget is None:
+            cost,parts = quote(shop,named,owned)
+            price = f'about {cost} souls with ' + ' and '.join(parts) if parts else f'{cost} souls'
+            effect = (coach._item_data(named).get('description') or {}).get('desc','')
+            fact = effect.split('. ')[0].replace(' .','.').rstrip('.')
+            reason = ' '+fact+'.' if 0 < len(fact.split()) <= 16 else ''
+            return dict(success=True,mode='item_quote',route=route,recommendations=[],
+                        text=f'{named} costs {price}.{reason} How many souls can you spend?')
+    if budget is None:
+        if timing and not choices:
+            return dict(success=True,mode='clarification',route=route,recommendations=[],
+                        text='How many spendable souls do you have now?')
+        return None
     observed = known.get('visible_equipment',{}).get('enemy')
     counter = route['intents'][0]=='counter_build' or observed or re.search(r'\bagainst\b',text,re.I)
     hits, priorities = {}, []
@@ -169,6 +207,8 @@ def plan_purchase(coach,question,route,choices):
             decision['opponent'],decision['observed_item'] = source
     elif goal != target:
         why = f' It builds into {goal}.'
+    elif 'call bell' in text.lower() and 'CooldownReduction' in coach._item_data(target).get('properties',{}):
+        why = ' Reduce the cooldown on Call Bell.'
     elif parts:
         why = ' This upgrades ' + ' and '.join(parts) + '.'
     elif target in popular:

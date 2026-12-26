@@ -15,12 +15,14 @@ from aura.live.session import LiveSession
 root = Path('data/validation/fast_coaching_43b/20261225-225334')
 
 
-def main():
+def replay(root,coach,inventory=False):
     source = json.loads((root/'report.json').read_bytes())
     observations = source['live']['observations']
     times = [o['monotonic_timestamp'] for o in observations]
-    coach = create_coach()
-    coach.client._client.timeout = 60
+    from aura.knowledge.purchase_plan import catalogue
+    from aura.perception.inventory_history import InventoryHistory
+    history = InventoryHistory('The Doorman',catalogue(coach.router.retriever))
+    last_frame = 0
     conv = Conversation(coach,'The Doorman')
     live = conv.live = LiveSession.__new__(LiveSession)
     live.lock = threading.Lock()
@@ -48,6 +50,18 @@ def main():
                 live.last_clock = observations[k]['match_seconds'],times[k]
                 break
         health = ctx.get('health_fraction',obs.get('health_fraction'))
+        if inventory:
+            # Legacy logs contain no images or shop/spectator markers. Only
+            # accept HUD items when there is a player health signal. Never
+            # infer a shop from the questions or use future equipment.
+            if any(not o['frame_available'] for o in observations[last_frame:j+1]):
+                history.clear()
+            last_frame = j+1
+            view = ('unavailable' if not live.available else
+                    'player' if health is not None else 'unknown')
+            live.items,live.inventory_info = history.update(
+                live.items,now,view,live.match_seconds)
+            live.inventory_info['reconstructed_view'] = True
         live.current = (SimpleNamespace(monotonic_timestamp=times[j],frame_id=obs['frame_id'],
                                         health_fraction=health,health_detected=health is not None),
                         SimpleNamespace(health_trends=[]),None)
@@ -68,10 +82,25 @@ def main():
                 conv = draft
         row = dict(turn=i,original=turn.get('text'),outcome=turn['outcome'],
                    reconstructed=not bool(ctx),result=result)
+        if inventory:
+            row['inventory'] = live.inventory_info
         rows.append(row)
         print(i,result.get('mode'),result.get('text') or result.get('error'),flush=True)
         if i%10==0 or i==len(source['turns']):
-            (root/'replay-44d.json').write_text(json.dumps(rows,indent=1,default=str),encoding='utf8')
+            path = root/('replay-44e4.json' if inventory else 'replay-44d.json')
+            path.write_text(json.dumps(rows,indent=1,default=str),encoding='utf8')
+
+
+def main():
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--inventory',action='store_true',help='Replay both Doorman sessions with ownership filtering')
+    args = parser.parse_args()
+    coach = create_coach()
+    coach.client._client.timeout = 60
+    replay(root,coach,args.inventory)
+    if args.inventory:
+        replay(root.parent/'20261225-233552',coach,True)
 
 
 if __name__=='__main__':

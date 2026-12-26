@@ -35,6 +35,23 @@ class FastCoach:
         return dict(result,total_ms=(time.perf_counter()-start)*1000,patch_verified=False)
     def _ask(self,q,snapshot,live=None):
         started=time.perf_counter()
+        if re.search(r'\b(?:stop dying to|counter)\b',q,re.I) and not re.search(r'\bor\b',q,re.I):
+            for entity,_ in self.router.resolver.rows['ability']:
+                if not re.search(r'(?<!\w)'+re.escape(entity.name)+r'(?!\w)',q,re.I):
+                    continue
+                for hero_id,owner in entity.owners:
+                    if not re.search(r'(?<!\w)'+re.escape(owner)+r'(?!\w)',q,re.I):
+                        continue
+                    for e in self.router.retriever.get_abilities(hero_id).evidence:
+                        if e.name!=entity.name:
+                            continue
+                        desc = compact_evidence(e)['data']['ability'].get('description',{}).get('desc','')
+                        if 'spirit damage' in desc.casefold():
+                            if 'counter' not in q.lower():
+                                return dict(success=True,mode='ability_threat',recommendations=[],
+                                            evidence_id=e.evidence_id,counter_target=owner,counter_ability=e.name,
+                                            text=f'{owner} deals spirit damage with {e.name}. Do you want a counter item?')
+                            q = f'How do I counter spirit damage from {owner}?'
         if re.search(r'\binfernus\b',q,re.I) and re.search(r'\b(fire damage|burn(?:ing)?|afterburn|flame dash)\b',q,re.I):
             q = 'How do I counter spirit damage from Infernus?' if not re.search(r'\bor\b',q,re.I) else q + ' against spirit damage'
         route=self.router.route(q,snapshot); routed_at=time.perf_counter(); known=route['known']; intents=route['intents']; primary=intents[0]
@@ -65,6 +82,14 @@ class FastCoach:
                 own = visible.get('self',{}).get(known.get('player_hero'),[])
                 if own:
                     known['owned_items'] = tuple(sorted(set(known.get('owned_items',())) | set(own)))
+            history = (live or {}).get('inventory',{})
+            if history and (live or {}).get('available') and history.get('player')==known.get('player_hero'):
+                known['previous_items'] = sorted(history.get('previous_items',{}))
+            if known.get('owned_items'):
+                current = set(known['owned_items'])
+                for name in tuple(current):
+                    current -= components(catalogue(self.router.retriever),name)
+                known['owned_items'] = tuple(sorted(current))
         budget=known.get('available_souls'); situ=situation(q,live)
         constraints=objective_constraints(q,known)
         if re.search(r'\b(?:can|could) (?:i|we|you) parry\b',q,re.I) and any(not r['allowed'] for r in constraints):
@@ -78,6 +103,12 @@ class FastCoach:
             return dict(success=True, mode='objective_definition', route=route, recommendations=[],
                         evidence=[definition] if definition else [],
                         text=definition['text'] if definition else 'I cannot verify the Mid Boss definition locally.')
+        if re.search(r'\b(?:ve)?shrines?\b',q,re.I) and not build and re.search(r'parry|damage',q,re.I):
+            return dict(success=True,mode='objective_status',route=route,recommendations=[],
+                        text='I cannot verify a shrine parry. Focus fire when you have cover and watch for defenders.')
+        if re.search(r'\bwho (?:is|should be) (?:the |our )?carry(?:er)?\b|\bwho is the carrier\b',q,re.I):
+            return dict(success=True,mode='observation_status',route=route,recommendations=[],
+                        text='I cannot verify the team carry from items alone. Check team farm and who is dealing consistent damage.')
         if build and route['context']['available_souls']['status']=='conflicting':
             return dict(success=True, text='How many souls do you have available now?', mode='clarification',
                         route=route, recommendations=[])
@@ -99,6 +130,24 @@ class FastCoach:
             if budget is None and not choices and re.search(r'\b(?:on this screen|in (?:the|this) shop|these shop options)\b',q,re.I):
                 return dict(success=True,mode='clarification',route=route,recommendations=[],
                             text='I cannot verify the shop options. Tell me the item names and your spendable souls.')
+            if not choices and re.search(r'\b(?:shrine|patron|archmother)\b',q,re.I) and re.search(r'\b(?:more damage|damage to)\b',q,re.I):
+                return dict(success=True,mode='objective_purchase',route=route,recommendations=[],
+                            text='I cannot verify bonus structure damage for a purchase. Keep your build focused on the next fight.')
+            if not choices and re.search(r'\b(?:surviv\w*|defen[cs]e|not dying|dying a lot|damage from)\b',q,re.I):
+                board = known.get('visible_equipment',{}).get('enemy',{})
+                target = next((e.name for e,_ in self.router.resolver.rows['hero']
+                               if re.search(r'\bfrom '+re.escape(e.name)+r'\b',q,re.I)),None)
+                if target and not board.get(target) and not re.search(r'\b(?:spirit|weapon|bullet) damage',q,re.I):
+                    return dict(success=True,mode='clarification',route=route,recommendations=[],
+                                counter_target=target,text=f'Is {target} hurting you with weapon or spirit damage? Hold Tab to show their build.')
+                if not board and not target and not re.search(r'\b(?:spirit|weapon|bullet) damage',q,re.I):
+                    return dict(success=True,mode='clarification',route=route,recommendations=[],
+                                text='Is weapon damage, spirit damage or crowd control hurting you most?')
+            if primary=='counter_build':
+                for ally in known.get('visible_equipment',{}).get('ally',{}):
+                    if re.search(r'\b(?:counter|against) '+re.escape(ally)+r'\b',q,re.I):
+                        return dict(success=True,mode='clarification',route=route,recommendations=[],
+                                    text=f'{ally} appeared on your team. Which enemy should I counter?')
             plan = plan_purchase(self,q,route,choices)
             if plan:
                 return plan
@@ -113,7 +162,9 @@ class FastCoach:
             seen.add(key); records.append(row); return alias
         shop = catalogue(self.router.retriever) if build else {}
         inventory = set(known.get('owned_items',()))
-        for parent in inventory:
+        previous = set(known.get('previous_items',()))
+        owned.update(normalise(item) for item in previous)
+        for parent in inventory | previous:
             owned.update(normalise(part) for part in components(shop,parent))
         deferred = []
         def item(e):
@@ -198,6 +249,16 @@ class FastCoach:
                 add({'evidence_id':'strategy:'+str(r['id']),'entity_type':'strategy','name':r.get('subject','Strategy'),'data':{k:r[k] for k in ('text','conditions','source_url') if k in r},'patch_verified':False})
         refs=[r['ref'] for r in records]; words=12 if tactical else 22
         mode='build' if build else 'tactical' if tactical else 'mechanical' if primary=='mechanical_information' else 'strategic'
+        if choices and budget is None and any(components(shop,v['name']) & previous for v in candidates.values()):
+            prices = []
+            for candidate in candidates.values():
+                name = candidate['name']
+                price,parts = quote(shop,name,inventory | previous)
+                missing = sorted(set(parts) - inventory)
+                condition = ' if you still own '+' and '.join(missing) if missing else ''
+                prices.append(f'{name} {price}{condition}')
+            return dict(success=True,mode='upgrade_quote',route=route,evidence=records,recommendations=[],
+                        text='Estimated souls, '+', '.join(prices)+'. How many souls can you spend?')
         if choices and budget is None and any(components(shop,v['name']) & inventory for v in candidates.values()):
             prices = ', '.join(f"{v['name']} {v['cost']}" for v in candidates.values())
             return dict(success=True,mode='upgrade_quote',route=route,evidence=records,recommendations=[],
@@ -319,9 +380,9 @@ class FastCoach:
                             re.search(r'heal|sustain', advice, re.I) and 'sustain' not in rec.get('counter_goals',[])
                             and not re.search(r'heal|sustain',desc,re.I)):
                         advice = re.sub(r'\s+\.', '.', desc.split('. ')[0]).rstrip('.') + '.' if desc else ''
-                    if budget is None and desc:
-                        # A missing balance often means the shop obscured the HUD.
-                        # Keep conditional suggestions tied to the catalogue effect.
+                    if (budget is None or rec.get('counter_goals')) and desc:
+                        # Render the catalogue effect rather than letting a guessed
+                        # matchup rewrite how an item actually works.
                         first = re.sub(r'\s+\.', '.', desc).split('. ')[0].rstrip('.')
                         advice = first+'.' if len(first.split()) <= 24 else ''
                     advice=advice[:1].upper()+advice[1:]
@@ -342,6 +403,7 @@ class FastCoach:
                               re.search(r'(?<!\w)'+re.escape(owner)+r'(?!\w)',q,re.I)]
                     if len(set(owners)) == 1:
                         return dict(success=True, mode='ownership_recovery', attempts=attempts, route=route,
+                                    counter_target=owners[0],counter_ability=name,
                                     text=f"{name} belongs to {owners[0]}. Do you want an item to counter it?",
                                     recommendations=[], evidence=records)
         if tactical and situ['survival_priority'] and not situ['objective']:
